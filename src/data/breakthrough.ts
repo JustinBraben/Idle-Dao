@@ -98,6 +98,7 @@ export const BREAKTHROUGH_TYPE_META: Record<BreakthroughSlotId, BreakthroughSlot
   );
 
 export interface DivinationOmenOffering {
+  fateShard?: string;
   itemId: string;
   worldRealm: WorldRealmId;
   levelReq: number;
@@ -107,6 +108,7 @@ export interface DivinationOmenOffering {
 export const DIVINATION_OMEN_OFFERINGS: DivinationOmenOffering[] = [
   {
     itemId: 'bt_omen_hexagram',
+    fateShard: 'minor_fate',
     worldRealm: 'mortal',
     levelReq: 5,
     moteCost: 15,
@@ -119,6 +121,7 @@ export const DIVINATION_OMEN_OFFERINGS: DivinationOmenOffering[] = [
   },
   {
     itemId: 'bt_omen_destiny_compass',
+    fateShard: 'celestial_fate',
     worldRealm: 'divine',
     levelReq: 75,
     moteCost: 120,

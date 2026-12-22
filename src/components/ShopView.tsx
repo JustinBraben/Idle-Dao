@@ -61,7 +61,8 @@ function evaluateUpgrade(
   u: ShopUpgradeDef,
   buyQtyMode: number | 'max'
 ): EvaluatedUpgrade {
-  const owned = state.shopPurchases[u.id] ?? 0;
+  const owned = u.effect.grantItem && state.soulForging.scriptures.includes(u.effect.grantItem.itemId)
+    ? 1 : state.shopPurchases[u.id] ?? 0;
   const loadoutAlreadyUnlocked = Boolean(
     u.effect.unlockLoadoutIndex !== undefined &&
       state.loadouts[u.effect.unlockLoadoutIndex]?.unlocked

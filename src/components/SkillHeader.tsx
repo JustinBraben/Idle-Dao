@@ -1,6 +1,6 @@
 import React from 'react';
 import { Trophy } from 'lucide-react';
-import { getMasteryGuildSummary } from '../data/masteryGuild';
+import { getMasteryProgress } from '../data/masteryGuild';
 import { SKILLS } from '../data/skills';
 import { formatNumber, getLevelProgress } from '../engine/xp';
 import { useGame } from '../state/GameContext';
@@ -16,7 +16,7 @@ export const SkillHeader: React.FC<SkillHeaderProps> = ({ skill, compact = false
   const { state } = useGame();
   const meta = SKILLS[skill];
   const progress = getLevelProgress(state.skills[skill].xp);
-  const guild = getMasteryGuildSummary(state, skill);
+  const guild = getMasteryProgress(state, skill);
 
   return (
     <div

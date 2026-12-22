@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { getMasteryGuildSummary } from '../../data/masteryGuild';
 import { QI_MANUAL_IDS, STARTER_QI_MANUAL_ID } from '../../data/qiCultivation';
 import { SHOP_UPGRADES } from '../../data/shop';
-import { soulSubPathXpForLevel } from '../../data/soulForging';
 import { adminCompleteQuests, adminSetSkillLevel, adminSpawnItem } from '../admin';
 import { getCompanionCombatScaling, getPlayerCombatStats } from '../modifiers';
 import { simulateOfflineProgress } from '../offline';
@@ -29,17 +28,7 @@ describe('Qi Manuals, Soul Companion Scaling, Unlimited Offline & Mastery Polish
     expect(lv1Stats.companionLevel).toBe(1);
     expect(lv1Stats.puppetBonusDamage).toBe(6);
 
-    // Raise Soul Forging total level to 45 (15 + 15 + 15)
-    const highSoul = {
-      ...base,
-      worldRealm: 'immortal' as const,
-      soulForging: {
-        ...base.soulForging,
-        innerAbyss: { ...base.soulForging.innerAbyss, xp: soulSubPathXpForLevel(15) },
-        spiritCharting: { ...base.soulForging.spiritCharting, xp: soulSubPathXpForLevel(15) },
-        willTempering: { ...base.soulForging.willTempering, xp: soulSubPathXpForLevel(15) },
-      },
-    };
+    const highSoul = adminSetSkillLevel(base, 'soulCultivation', 45);
     const highStats = getPlayerCombatStats(highSoul);
     expect(highStats.companionLevel).toBe(45);
     expect(highStats.companionPowerBonusPct).toBe(88);

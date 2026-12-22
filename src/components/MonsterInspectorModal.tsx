@@ -21,7 +21,6 @@ import { SKILLS } from '../data/skills';
 import {
   computeHitChance,
   computeMonsterMaxHit,
-  getPlayerCombatStats,
 } from '../engine/modifiers';
 import { formatNumber, formatSecondsDecimal } from '../engine/xp';
 import { useGame } from '../state/GameContext';
@@ -75,6 +74,10 @@ function formatDropPctPrecise(chance: number): string {
   return `${pct.toFixed(3)}%`;
 }
 
+function formatDropQuantity(min: number, max: number): string {
+  return min === max ? min.toLocaleString() : `${min.toLocaleString()}–${max.toLocaleString()}`;
+}
+
 export const MonsterInspectorModal: React.FC<MonsterInspectorModalProps> = ({
   monster,
   zone,
@@ -82,13 +85,12 @@ export const MonsterInspectorModal: React.FC<MonsterInspectorModalProps> = ({
   onClose,
   onFightMonster,
 }) => {
-  const { state } = useGame();
+  const { state, combatStats: playerStats } = useGame();
   const [attacksOpen, setAttacksOpen] = useState(true);
   const [passivesOpen, setPassivesOpen] = useState(true);
   const [dropsOpen, setDropsOpen] = useState(true);
   const [hoveredDrop, setHoveredDrop] = useState<HoveredDropState | null>(null);
 
-  const playerStats = getPlayerCombatStats(state);
   const activeCombat = state.activeAction.type === 'combat' ? state.activeAction.combat : null;
   const isFighting = activeCombat?.monsterId === monster.id;
 
@@ -496,12 +498,12 @@ export const MonsterInspectorModal: React.FC<MonsterInspectorModalProps> = ({
                   <div className="m2-drop-table-label">Always drops</div>
                   <div className="m2-drop-table">
                     <div className="m2-drop-table-row">
-                      <span className="m2-drop-qty-cell mono">
-                        {formatNumber(monster.spiritStones[0])} - {formatNumber(monster.spiritStones[1])}
-                      </span>
                       <span className="m2-drop-item-cell" style={{ color: '#f5c85c' }}>
                         <Coins size={15} color="#f5c85c" />
                         <span>Spirit Stones</span>
+                      </span>
+                      <span className="m2-drop-qty-cell mono">
+                        {formatDropQuantity(...monster.spiritStones)}
                       </span>
                       <span className="m2-drop-pct-cell mono">100.00%</span>
                     </div>
@@ -515,8 +517,7 @@ export const MonsterInspectorModal: React.FC<MonsterInspectorModalProps> = ({
                       const item = ITEMS[d.itemId];
                       if (!item) return null;
                       const rar = RARITY_META[item.rarity];
-                      const qtyText =
-                        d.minQty === d.maxQty ? `${d.minQty}` : `${d.minQty} - ${d.maxQty}`;
+                      const qtyText = formatDropQuantity(d.minQty, d.maxQty);
                       const pctText = formatDropPctPrecise(d.chance);
 
                       return (
@@ -533,7 +534,6 @@ export const MonsterInspectorModal: React.FC<MonsterInspectorModalProps> = ({
                           }}
                           onMouseLeave={() => setHoveredDrop(null)}
                         >
-                          <span className="m2-drop-qty-cell mono">{qtyText}</span>
                           <span className="m2-drop-item-cell" style={{ color: rar.color }}>
                             <ItemGlyph icon={item.icon} size={15} color={rar.color} />
                             <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -545,6 +545,7 @@ export const MonsterInspectorModal: React.FC<MonsterInspectorModalProps> = ({
                               </span>
                             )}
                           </span>
+                          <span className="m2-drop-qty-cell mono">{qtyText}</span>
                           <span className="m2-drop-pct-cell mono">{pctText}</span>
                         </div>
                       );

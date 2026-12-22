@@ -7,7 +7,6 @@ import {
   Gem,
   Lock,
   Package,
-  Pencil,
   Plus,
   Search,
   Sparkles,
@@ -15,7 +14,6 @@ import {
 } from 'lucide-react';
 import { ITEMS, RARITY_META } from '../data/items';
 import { getItemUsageInfo } from '../data/itemSources';
-import { SKILLS } from '../data/skills';
 import { getMaxInventorySlots, getUsedInventorySlots } from '../engine/modifiers';
 import {
   addRingTab,
@@ -31,14 +29,15 @@ import {
   renameRingTab,
   setRingTabIcon,
   sortRingItems,
-  toggleRingPlaceholder,
   updateRingSettings,
 } from '../engine/ring';
 import { formatNumber } from '../engine/xp';
 import { useGame } from '../state/GameContext';
 import { RingSortType } from '../types/game';
+import { HoldToSellButton } from './HoldToSellButton';
 import { ItemGlyph, SkillIcon } from './Icons';
 import { HoveredDropState, ItemHoverTooltip } from './ItemHoverTooltip';
+import { RingEquipmentCard } from './RingEquipmentCard';
 
 const SORT_LABELS: Record<RingSortType, string> = {
   default: 'Default',
@@ -53,8 +52,6 @@ const SORT_LABELS: Record<RingSortType, string> = {
 export const InventoryView: React.FC = () => {
   const {
     state,
-    onEquipItem,
-    onEquipSkillItem,
     onEquipBodyManual,
     onEquipPill,
     onConsumeQiPill,
@@ -285,7 +282,6 @@ export const InventoryView: React.FC = () => {
 
   const usageInfo = primaryItem ? getItemUsageInfo(primaryItem.id) : null;
   const primaryLocked = primarySelectedId ? Boolean(state.lockedItems[primarySelectedId]) : false;
-  const primaryPlaceholder = primarySelectedId ? Boolean(cfg.placeholders[primarySelectedId]) : false;
   const isTabIcon = Boolean(primarySelectedId && activeTab?.iconItemId === primarySelectedId);
 
   const clampedSellQty = Math.min(Math.max(1, sellQty), Math.max(1, primaryQty));
@@ -637,17 +633,14 @@ export const InventoryView: React.FC = () => {
                 )}
 
                 <div className="m2-ring-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-crimson"
+                  <HoldToSellButton
+                    key={validSelectedIds.join(',')}
                     disabled={multiSelectValue <= 0}
-                    onClick={() => {
+                    onSell={() => {
                       onSellBulkItems(validSelectedIds);
                       setSelectedIds([]);
                     }}
-                  >
-                    <Gem size={14} /> Sell Unlocked Selected ({formatNumber(multiSelectValue)})
-                  </button>
+                  />
                   <button
                     type="button"
                     className="btn btn-xs"
@@ -725,7 +718,7 @@ export const InventoryView: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Stack Value + Placeholder / Lock / Set as Tab Icon Checkboxes */}
+                {/* Stack value and item controls */}
                 <div className="m2-ring-card" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div className="meta-row" style={{ fontSize: 11.5 }}>
                     <span style={{ color: 'var(--text-muted)' }}>Stack Value:</span>
@@ -735,16 +728,6 @@ export const InventoryView: React.FC = () => {
                   </div>
 
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                    <label className="m2-ring-chk-pill">
-                      <input
-                        type="checkbox"
-                        checked={primaryPlaceholder}
-                        onChange={() =>
-                          onUpdateRingState((s) => toggleRingPlaceholder(s, primaryItem.id))
-                        }
-                      />
-                      <span>Placeholder</span>
-                    </label>
                     <label className="m2-ring-chk-pill">
                       <input
                         type="checkbox"
@@ -769,131 +752,82 @@ export const InventoryView: React.FC = () => {
                   </div>
                 </div>
 
-                {/* Contextual Xianxia Item Actions & Move to Tab */}
-                <div className="m2-ring-card" style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                    {primaryItem.slot && primaryQty > 0 && (
+                {(primaryItem.slot || primaryItem.skillGearSlot) && primaryQty > 0 && (
+                  <RingEquipmentCard key={primaryItem.id} item={primaryItem} />
+                )}
+
+                <div className="m2-ring-card m2-ring-actions">
+                  {primaryItem.category === 'body_manual' && primaryQty > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-xs btn-gold"
+                      onClick={() => onEquipBodyManual(primaryItem.id)}
+                    >
+                      Slot in Body Refining
+                    </button>
+                  )}
+                  {(primaryItem.category === 'healing_pill' || primaryItem.category === 'food') &&
+                    primaryQty > 0 && (
                       <button
                         type="button"
                         className="btn btn-xs btn-jade"
-                        onClick={() => onEquipItem(primaryItem.id)}
+                        onClick={() => onEquipPill(primaryItem.id)}
                       >
-                        Equip in Combat Loadout
+                        Set Combat Heal Slot
                       </button>
                     )}
-                    {primaryItem.category === 'skill_gear' &&
-                      primaryItem.skillGearSkill &&
-                      primaryItem.skillGearSkill !== 'all' &&
-                      primaryQty > 0 && (
-                        <button
-                          type="button"
-                          className="btn btn-xs btn-jade"
-                          onClick={() =>
-                            onEquipSkillItem(
-                              primaryItem.skillGearSkill as Exclude<
-                                typeof primaryItem.skillGearSkill,
-                                'all' | undefined
-                              >,
-                              primaryItem.id
-                            )
-                          }
-                        >
-                          Equip on {SKILLS[primaryItem.skillGearSkill].name}
-                        </button>
-                      )}
-                    {primaryItem.category === 'body_manual' && primaryQty > 0 && (
+                  {primaryItem.category === 'cultivation_pill' && primaryQty > 0 && (
+                    <>
                       <button
                         type="button"
                         className="btn btn-xs btn-gold"
-                        onClick={() => onEquipBodyManual(primaryItem.id)}
+                        onClick={() => onConsumeQiPill(primaryItem.id, 1)}
                       >
-                        Slot in Body Refining
+                        <Sparkles size={11} /> Infuse +1
                       </button>
-                    )}
-                    {(primaryItem.category === 'healing_pill' || primaryItem.category === 'food') &&
-                      primaryQty > 0 && (
-                        <button
-                          type="button"
-                          className="btn btn-xs btn-jade"
-                          onClick={() => onEquipPill(primaryItem.id)}
-                        >
-                          Set Combat Heal Slot
-                        </button>
-                      )}
-                    {primaryItem.category === 'cultivation_pill' && primaryQty > 0 && (
-                      <>
-                        <button
-                          type="button"
-                          className="btn btn-xs btn-gold"
-                          onClick={() => onConsumeQiPill(primaryItem.id, 1)}
-                        >
-                          <Sparkles size={11} /> Infuse +1
-                        </button>
-                        {primaryQty > 1 && (
-                          <button
-                            type="button"
-                            className="btn btn-xs"
-                            onClick={() => onConsumeQiPill(primaryItem.id, primaryQty)}
-                          >
-                            Infuse All
-                          </button>
-                        )}
-                      </>
-                    )}
-                  </div>
-
-                  {/* Move to Tab + Quick Rename/Delete Active Tab */}
-                  {!cfg.lockedConfig && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                      {cfg.tabs.length > 1 && (
-                        <div className="meta-row" style={{ gap: 6 }}>
-                          <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Item Tab:</span>
-                          <select
-                            className="input"
-                            style={{ fontSize: 11.5, padding: '3px 6px', flex: 1, minWidth: 0 }}
-                            value={getItemTabId(cfg, primaryItem.id)}
-                            onChange={(e) => {
-                              const target = e.target.value;
-                              onUpdateRingState(
-                                (s) => moveItemsToRingTab(s, [primaryItem.id], target),
-                                `Moved ${primaryItem.name}`
-                              );
-                            }}
-                          >
-                            {cfg.tabs.map((t) => (
-                              <option key={t.id} value={t.id}>
-                                {t.name}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      )}
-                      <div style={{ display: 'flex', gap: 6 }}>
+                      {primaryQty > 1 && (
                         <button
                           type="button"
                           className="btn btn-xs"
-                          style={{ flex: 1 }}
-                          onClick={() => {
-                            setEditingTabId(effectiveTabId);
-                            setEditingTabName(activeTab?.name ?? 'Tab');
-                          }}
+                          onClick={() => onConsumeQiPill(primaryItem.id, primaryQty)}
                         >
-                          <Pencil size={11} /> Rename &ldquo;{activeTab?.name}&rdquo;
+                          Infuse All
                         </button>
-                        {cfg.tabs.length > 1 && (
-                          <button
-                            type="button"
-                            className="btn btn-xs btn-crimson"
-                            onClick={() => handleDeleteTab(effectiveTabId)}
-                            data-tooltip="Delete Current Tab"
-                            data-tooltip-sub="Moves all items back to Tab 1"
-                            data-tooltip-tone="crimson"
-                            aria-label="Delete current tab"
-                          >
-                            <Trash2 size={11} />
-                          </button>
-                        )}
-                      </div>
+                      )}
+                    </>
+                  )}
+                  {!cfg.lockedConfig && cfg.tabs.length > 1 && (
+                    <div className="meta-row">
+                      <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Item Tab:</span>
+                      <select
+                        className="input"
+                        style={{ fontSize: 11.5, padding: '3px 6px', flex: 1, minWidth: 0 }}
+                        value={getItemTabId(cfg, primaryItem.id)}
+                        onChange={(e) => {
+                          const target = e.target.value;
+                          onUpdateRingState(
+                            (s) => moveItemsToRingTab(s, [primaryItem.id], target),
+                            `Moved ${primaryItem.name}`
+                          );
+                        }}
+                      >
+                        {cfg.tabs.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.name}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-crimson"
+                        onClick={() => handleDeleteTab(effectiveTabId)}
+                        data-tooltip="Delete Current Tab"
+                        data-tooltip-sub="Moves all items back to Tab 1"
+                        data-tooltip-tone="crimson"
+                        aria-label="Delete current tab"
+                      >
+                        <Trash2 size={11} />
+                      </button>
                     </div>
                   )}
                 </div>
@@ -955,20 +889,17 @@ export const InventoryView: React.FC = () => {
                         </button>
                       </div>
 
-                      <div className="meta-row" style={{ gap: 8 }}>
+                      <div className="meta-row" style={{ flexWrap: 'wrap' }}>
                         <span style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
                           Sell <strong className="mono">{formatNumber(clampedSellQty)}</strong> for{' '}
                           <strong className="mono" style={{ color: 'var(--gold)' }}>
                             {formatNumber(clampedSellQty * primaryItem.sellValue)}
                           </strong>
                         </span>
-                        <button
-                          type="button"
-                          className="btn btn-xs btn-gold"
-                          onClick={() => onSellItem(primaryItem.id, clampedSellQty)}
-                        >
-                          Sell Items
-                        </button>
+                        <HoldToSellButton
+                          key={`${primaryItem.id}:${clampedSellQty}`}
+                          onSell={() => onSellItem(primaryItem.id, clampedSellQty)}
+                        />
                       </div>
                     </>
                   )}

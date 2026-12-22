@@ -1,423 +1,383 @@
-import React, { useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Brain, Flame, Lock, Orbit, Shield, Swords, Zap } from 'lucide-react';
+import { ITEMS } from '../data/items';
+import { DAO_PATHS, getPathStage, WORLD_REALMS } from '../data/realms';
 import {
-  Compass,
-  Crown,
-  Flame,
-  Shield,
-  Sparkles,
-  Square,
-  Swords,
-  X,
-  Zap,
-} from 'lucide-react';
-import { ITEMS, RARITY_META } from '../data/items';
-import { WORLD_REALMS } from '../data/realms';
-import {
-  DAO_STELES,
-  getDivineSenseSightRadius,
-  getSoulForgingGlobalBonuses,
-  getSoulSubPathCap,
-  getSoulSubPathProgress,
-  getSoulTotalCap,
-  SOUL_SEAS,
-  SOUL_SUBPATH_META,
-  WILL_STANCE_META,
-  WILL_TEMPERING_TIERS,
+  abyssTier, getSoulForgingGlobalBonuses, PROJECTION_REALMS, SOUL_REALMS, SOUL_SUBPATH_META,
 } from '../data/soulForging';
-import { getPlayerCombatStats } from '../engine/modifiers';
-import { formatNumber } from '../engine/xp';
-import { useGame } from '../state/GameContext';
-import { SoulSubPathId } from '../types/game';
-import { ItemGlyph } from './Icons';
-import { HoveredDropState, ItemHoverTooltip } from './ItemHoverTooltip';
-import { SkillHeader } from './SkillHeader';
 import {
-  InnerAbyssModalBody,
-  SpiritChartingModalBody,
-  WillTemperingModalBody,
-} from './SoulPathModals';
+  abyssEncounter, abyssRequirement, cloneCount, deflectDamage, getSoulCap, getSoulStats,
+  missionPreview, missionRequirement, SoulStats,
+} from '../engine/soulForging';
+import { formatNumber, getLevelProgress } from '../engine/xp';
+import { useGame } from '../state/GameContext';
+import type { AbyssStrike, SoulSubPathId } from '../types/game';
+import { ManualPicker } from './ManualPicker';
+import { PathProgressBar, PathStageHeader } from './PathProgress';
+import { MeditatingSilhouetteStage } from './QiMeditationChamber';
+import { RealmRoadmap } from './RealmRoadmap';
+import '../styles/soulForging.css';
 
-const SOUL_MAT_IDS = ['mat_soul_shard', 'mat_soul_lotus_petal', 'mat_will_crystal'];
+const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 
-export const SoulForgingView: React.FC = () => {
-  const { state, onStopAction } = useGame();
-  const [openPath, setOpenPath] = useState<SoulSubPathId | null>(null);
-  const [hoveredItem, setHoveredItem] = useState<HoveredDropState | null>(null);
-
-  const sf = state.soulForging;
-  const bonuses = getSoulForgingGlobalBonuses(state);
-  const combatStats = getPlayerCombatStats(state);
-  const worldDef = WORLD_REALMS[state.worldRealm];
-  const totalCap = getSoulTotalCap(state.worldRealm);
-  const subCap = getSoulSubPathCap(state.worldRealm);
-
-  const iaProg = getSoulSubPathProgress(sf.innerAbyss.xp, state.worldRealm);
-  const scProg = getSoulSubPathProgress(sf.spiritCharting.xp, state.worldRealm);
-  const wtProg = getSoulSubPathProgress(sf.willTempering.xp, state.worldRealm);
-
-  const activeSubPath: SoulSubPathId | null =
-    state.activeAction.type === 'soulCultivation' ? state.activeAction.subPath : null;
-
-  const activeSea = SOUL_SEAS[sf.spiritCharting.activeSeaId];
-  const seaCleared = (sf.spiritCharting.clearedTilesBySea[activeSea.id] ?? ['0,0']).length;
-  const seaPct = Math.round((seaCleared / Math.max(1, activeSea.tiles.length)) * 100);
-  const willTier = WILL_TEMPERING_TIERS[sf.willTempering.activeTier] ?? WILL_TEMPERING_TIERS.mortal_will;
+function Meter({ value, max = 100, color, label, loop = false }: {
+  value: number; max?: number; color: string; label: string; loop?: boolean;
+}) {
+  const pct = Math.min(100, Math.max(0, value * 100 / max));
+  const fill = useRef<HTMLDivElement>(null);
+  const previous = useRef(pct);
+  useLayoutEffect(() => {
+    if (fill.current) {
+      fill.current.style.transitionDuration = loop && pct < previous.current ? '0s' : '';
+    }
+    previous.current = pct;
+  }, [pct, loop]);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <SkillHeader skill="soulCultivation" />
-
-      {/* Soul Forging Total Level & Per-Level Stat Overview (Zero Breakthroughs!) */}
-      <div
-        className="panel"
-        style={{
-          borderColor: 'rgba(192, 132, 252, 0.35)',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 14,
-        }}
-      >
-        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-              <span
-                className="badge"
-                style={{
-                  color: worldDef.color,
-                  borderColor: `${worldDef.color}55`,
-                  background: `${worldDef.color}16`,
-                }}
-              >
-                <Crown size={11} /> {worldDef.name}
-              </span>
-              <span className="badge violet">3-Path Soul System</span>
-              <span className="badge jade">No Bottlenecks</span>
-            </div>
-            <h2 className="serif" style={{ margin: '7px 0 3px', fontSize: 22, color: '#c084fc' }}>
-              Soul Forging Level {bonuses.totalLevel} / 99
-            </h2>
-            <p className="panel-subtitle">
-              Sum of Inner Abyss ({iaProg.level}) + Spirit Charting ({scProg.level}) + Will Tempering ({wtProg.level}).
-              Current plane cap: {totalCap}/99 ({subCap} per path).
-            </p>
-          </div>
-
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7, justifyContent: 'flex-end' }}>
-            <div className="stat-box" style={{ padding: '7px 11px', minWidth: 120 }}>
-              <div className="stat-label" style={{ fontSize: 9.5 }}>Mental Resistance</div>
-              <div className="stat-value mono" style={{ fontSize: 16, color: '#c084fc' }}>
-                <Shield size={13} style={{ verticalAlign: 'middle', marginRight: 4 }} />
-                {formatNumber(combatStats.mentalResistance)}
-              </div>
-            </div>
-            <div className="stat-box" style={{ padding: '7px 11px', minWidth: 112 }}>
-              <div className="stat-label" style={{ fontSize: 9.5 }}>Global Accuracy</div>
-              <div className="stat-value mono" style={{ fontSize: 16, color: '#38bdf8' }}>
-                +{bonuses.accuracyMultPct}%
-              </div>
-            </div>
-            <div className="stat-box" style={{ padding: '7px 11px', minWidth: 100 }}>
-              <div className="stat-label" style={{ fontSize: 9.5 }}>Crit Chance</div>
-              <div className="stat-value mono" style={{ fontSize: 16, color: 'var(--gold)' }}>
-                +{bonuses.critChance}%
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Active Soul Forging Banner + Soul Materials Strip */}
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 10,
-            paddingTop: 10,
-            borderTop: '1px solid var(--border-subtle)',
-          }}
-        >
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
-            {SOUL_MAT_IDS.map((id) => {
-              const it = ITEMS[id];
-              if (!it) return null;
-              const rar = RARITY_META[it.rarity];
-              const qty = state.inventory[id] ?? 0;
-              return (
-                <div
-                  key={id}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    padding: '4px 9px',
-                    borderRadius: 6,
-                    border: `1px solid ${rar.border}`,
-                    background: rar.bg,
-                    fontSize: 11.5,
-                    cursor: 'help',
-                  }}
-                  onMouseEnter={(e) =>
-                    setHoveredItem({
-                      itemId: id,
-                      anchorRect: e.currentTarget.getBoundingClientRect(),
-                    })
-                  }
-                  onMouseLeave={() => setHoveredItem(null)}
-                >
-                  <ItemGlyph icon={it.icon} size={13} color={rar.color} />
-                  <span style={{ color: rar.color, fontWeight: 600 }}>{it.name}:</span>
-                  <strong className="mono">{formatNumber(qty)}</strong>
-                </div>
-              );
-            })}
-            {bonuses.soulXpPct > 0 && (
-              <span className="badge jade" style={{ fontSize: 10.5 }}>
-                +{bonuses.soulXpPct}% Soul XP (Steles &amp; Charts)
-              </span>
-            )}
-          </div>
-
-          {activeSubPath && (
-            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <span className="badge jade" style={{ fontSize: 10.5 }}>
-                Active: {SOUL_SUBPATH_META[activeSubPath].name}
-              </span>
-              <button
-                type="button"
-                className="btn btn-xs btn-gold"
-                onClick={() => setOpenPath(activeSubPath)}
-              >
-                Open Path
-              </button>
-              <button type="button" className="btn btn-xs btn-crimson" onClick={onStopAction}>
-                <Square size={10} /> Stop
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* THREE INDEPENDENT 0-33 SOUL FORGING PATH CARDS (Click to Open Large Pop-Up Modal!) */}
-      <div className="m2-sf-path-grid">
-        {/* PATH 1: INNER ABYSS */}
-        <div
-          className={`panel m2-sf-path-card ${activeSubPath === 'innerAbyss' ? 'active' : ''}`}
-          style={{ borderColor: activeSubPath === 'innerAbyss' ? '#f472b6' : 'rgba(244, 114, 182, 0.3)' }}
-          onClick={() => setOpenPath('innerAbyss')}
-        >
-          <div className="meta-row">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-              <div className="m2-sf-path-icon" style={{ borderColor: 'rgba(244,114,182,0.45)', background: 'rgba(244,114,182,0.12)' }}>
-                <Swords size={19} color="#f472b6" />
-              </div>
-              <div>
-                <h3 className="serif" style={{ margin: 0, fontSize: 17, color: '#f472b6' }}>
-                  Inner Abyss
-                </h3>
-                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                  Risk-Reward Mind Dungeon
-                </div>
-              </div>
-            </div>
-            <span className="badge mono" style={{ color: '#f472b6', borderColor: 'rgba(244,114,182,0.4)' }}>
-              Lv {iaProg.level} / 33
-            </span>
-          </div>
-
-          <p style={{ margin: 0, fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-            {SOUL_SUBPATH_META.innerAbyss.description}
-          </p>
-
-          <div>
-            <div className="meta-row" style={{ fontSize: 10.5, color: 'var(--text-muted)', marginBottom: 4 }}>
-              <span>Sub-Path Progress (Cap {iaProg.cap})</span>
-              <span className="mono">{Math.floor(iaProg.pct)}%</span>
-            </div>
-            <div className="progress-track">
-              <div
-                className="progress-fill"
-                style={{ width: `${iaProg.pct}%`, background: 'linear-gradient(90deg, #be185d, #f472b6)' }}
-              />
-            </div>
-          </div>
-
-          <div className="m2-sf-path-meta">
-            <span>Highest Layer: <strong className="mono">{sf.innerAbyss.highestLayerCleared}/33</strong></span>
-            <span>Bosses: <strong className="mono">{sf.innerAbyss.bossesDefeated.length}/3</strong></span>
-          </div>
-
-          <button
-            type="button"
-            className="btn btn-sm btn-gold"
-            style={{ width: '100%', marginTop: 'auto' }}
-            onClick={(e) => {
-              e.stopPropagation();
-              setOpenPath('innerAbyss');
-            }}
-          >
-            <Flame size={13} /> {activeSubPath === 'innerAbyss' ? 'Inspect Active Delve' : 'Enter Inner Abyss'}
-          </button>
-        </div>
-
-        {/* PATH 2: SPIRIT CHARTING */}
-        <div
-          className={`panel m2-sf-path-card ${activeSubPath === 'spiritCharting' ? 'active' : ''}`}
-          style={{ borderColor: activeSubPath === 'spiritCharting' ? '#38bdf8' : 'rgba(56, 189, 248, 0.3)' }}
-          onClick={() => setOpenPath('spiritCharting')}
-        >
-          <div className="meta-row">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-              <div className="m2-sf-path-icon" style={{ borderColor: 'rgba(56,189,248,0.45)', background: 'rgba(56,189,248,0.12)' }}>
-                <Compass size={19} color="#38bdf8" />
-              </div>
-              <div>
-                <h3 className="serif" style={{ margin: 0, fontSize: 17, color: '#38bdf8' }}>
-                  Spirit Charting
-                </h3>
-                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                  Soul Sea Hex Exploration
-                </div>
-              </div>
-            </div>
-            <span className="badge mono" style={{ color: '#38bdf8', borderColor: 'rgba(56,189,248,0.4)' }}>
-              Lv {scProg.level} / 33
-            </span>
-          </div>
-
-          <p style={{ margin: 0, fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-            {SOUL_SUBPATH_META.spiritCharting.description}
-          </p>
-
-          <div>
-            <div className="meta-row" style={{ fontSize: 10.5, color: 'var(--text-muted)', marginBottom: 4 }}>
-              <span>Sub-Path Progress (Cap {scProg.cap})</span>
-              <span className="mono">{Math.floor(scProg.pct)}%</span>
-            </div>
-            <div className="progress-track">
-              <div
-                className="progress-fill"
-                style={{ width: `${scProg.pct}%`, background: 'linear-gradient(90deg, #0284c7, #38bdf8)' }}
-              />
-            </div>
-          </div>
-
-          <div className="m2-sf-path-meta">
-            <span>{activeSea.name}: <strong className="mono">{seaPct}%</strong></span>
-            <span>Steles: <strong className="mono">{sf.spiritCharting.claimedSteles.length}/{Object.keys(DAO_STELES).length}</strong> • Sight {getDivineSenseSightRadius(state)}</span>
-          </div>
-
-          <button
-            type="button"
-            className="btn btn-sm btn-gold"
-            style={{ width: '100%', marginTop: 'auto' }}
-            onClick={(e) => {
-              e.stopPropagation();
-              setOpenPath('spiritCharting');
-            }}
-          >
-            <Compass size={13} /> {activeSubPath === 'spiritCharting' ? 'Open Active Sea Chart' : 'Enter Spirit Charting'}
-          </button>
-        </div>
-
-        {/* PATH 3: WILL TEMPERING */}
-        <div
-          className={`panel m2-sf-path-card ${activeSubPath === 'willTempering' ? 'active' : ''}`}
-          style={{ borderColor: activeSubPath === 'willTempering' ? '#c084fc' : 'rgba(192, 132, 252, 0.3)' }}
-          onClick={() => setOpenPath('willTempering')}
-        >
-          <div className="meta-row">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
-              <div className="m2-sf-path-icon" style={{ borderColor: 'rgba(192,132,252,0.45)', background: 'rgba(192,132,252,0.12)' }}>
-                <Zap size={19} color="#c084fc" />
-              </div>
-              <div>
-                <h3 className="serif" style={{ margin: 0, fontSize: 17, color: '#c084fc' }}>
-                  Will Tempering
-                </h3>
-                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                  Focus-Balance Minigame
-                </div>
-              </div>
-            </div>
-            <span className="badge mono" style={{ color: '#c084fc', borderColor: 'rgba(192,132,252,0.4)' }}>
-              Lv {wtProg.level} / 33
-            </span>
-          </div>
-
-          <p style={{ margin: 0, fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-            {SOUL_SUBPATH_META.willTempering.description}
-          </p>
-
-          <div>
-            <div className="meta-row" style={{ fontSize: 10.5, color: 'var(--text-muted)', marginBottom: 4 }}>
-              <span>Sub-Path Progress (Cap {wtProg.cap})</span>
-              <span className="mono">{Math.floor(wtProg.pct)}%</span>
-            </div>
-            <div className="progress-track">
-              <div
-                className="progress-fill"
-                style={{ width: `${wtProg.pct}%`, background: 'linear-gradient(90deg, #7e22ce, #c084fc)' }}
-              />
-            </div>
-          </div>
-
-          <div className="m2-sf-path-meta">
-            <span>{willTier.name} ({willTier.sweetMin}-{willTier.sweetMax})</span>
-            <span>Stance: <strong>{WILL_STANCE_META[sf.willTempering.stance].name}</strong></span>
-          </div>
-
-          <button
-            type="button"
-            className="btn btn-sm btn-gold"
-            style={{ width: '100%', marginTop: 'auto' }}
-            onClick={(e) => {
-              e.stopPropagation();
-              setOpenPath('willTempering');
-            }}
-          >
-            <Sparkles size={13} /> {activeSubPath === 'willTempering' ? 'Open Active Focus Forge' : 'Enter Will Tempering'}
-          </button>
-        </div>
-      </div>
-
-      {/* LARGE POP-UP WINDOW MODAL FOR THE SELECTED SOUL FORGING PATH */}
-      {openPath && (
-        <div className="modal-backdrop" onClick={() => setOpenPath(null)}>
-          <div
-            className="m2-equip-picker-modal m2-sf-large-modal"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="m2-equip-picker-header">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <Sparkles size={16} color={SOUL_SUBPATH_META[openPath].accentColor} />
-                <strong className="serif" style={{ fontSize: 17, color: SOUL_SUBPATH_META[openPath].accentColor }}>
-                  {SOUL_SUBPATH_META[openPath].name}
-                </strong>
-                <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                  {SOUL_SUBPATH_META[openPath].subtitle}
-                </span>
-              </div>
-              <button
-                type="button"
-                className="m2-equip-picker-close"
-                aria-label={`Close ${SOUL_SUBPATH_META[openPath].name}`}
-                onClick={() => setOpenPath(null)}
-              >
-                <X size={15} />
-              </button>
-            </div>
-
-            <div className="m2-sf-modal-scroll">
-              {openPath === 'innerAbyss' && <InnerAbyssModalBody />}
-              {openPath === 'spiritCharting' && <SpiritChartingModalBody />}
-              {openPath === 'willTempering' && <WillTemperingModalBody />}
-            </div>
-          </div>
-        </div>
-      )}
-
-      <ItemHoverTooltip hovered={hoveredItem} state={state} />
+    <div className="sf-meter" role="progressbar" aria-label={label} aria-valuenow={Math.round(pct)}>
+      <div ref={fill} key={label} style={{ transform: `scaleX(${pct / 100})`, background: color }} />
     </div>
   );
-};
+}
+
+function SoulGearBonuses({ stats }: { stats: SoulStats }) {
+  return (
+    <section className="panel sf-stack">
+      <h3 className="panel-title">Soul Gear Bonuses</h3>
+      <div className="sf-tags">
+        <span className="badge">{stats.dps} total DPS</span>
+        <span className="badge">{stats.flatDR} damage reduction</span>
+        <span className="badge">{stats.evade}% debuff evasion</span>
+        {stats.allDR > 0 && <span className="badge">−{stats.allDR}% all damage</span>}
+      </div>
+    </section>
+  );
+}
+
+function Automation({ stats }: { stats: SoulStats }) {
+  const { state, onSoulCommand, openShop } = useGame();
+  const sf = state.soulForging;
+  return (
+    <section className="panel sf-stack">
+      <div className="sf-row">
+        <h3 className="panel-title">Auto-Meditation</h3>
+        <button className="btn btn-xs btn-gold" onClick={() => openShop('soulCultivation')}>Sect Pavilion</button>
+      </div>
+      <label className="sf-row">
+        <span><input type="checkbox" checked={sf.autoResume && !!stats.resumeTier} disabled={!stats.resumeTier}
+          onChange={() => onSoulCommand({ type: 'toggle', setting: 'autoResume' })} /> Recover & resume</span>
+        {stats.resumeTier ? WORLD_REALMS[SOUL_REALMS[stats.resumeTier - 1]].name : 'Locked'}
+      </label>
+      <div className="sf-row">
+        <label><input type="checkbox" checked={sf.autoThreshold && !!stats.threshold} disabled={!stats.threshold}
+          onChange={() => onSoulCommand({ type: 'toggle', setting: 'autoThreshold' })} /> Early meditation</label>
+        {stats.thresholds.length > 1 ? (
+          <select aria-label="Early meditation threshold" value={stats.threshold}
+            onChange={e => onSoulCommand({ type: 'threshold', value: Number(e.target.value) })}>
+            {stats.thresholds.map(value => <option key={value} value={value}>{value}%</option>)}
+          </select>
+        ) : stats.threshold ? `${stats.threshold}%` : 'Locked'}
+      </div>
+    </section>
+  );
+}
+
+function DemonMask({ boss, variant }: { boss: boolean; variant: number }) {
+  return (
+    <svg viewBox="-75 -65 150 130" className="sf-mask" aria-hidden="true" stroke="currentColor" fill="#150f25">
+      <circle r="55" fill="none" opacity=".32" />
+      <circle r="50" fill="none" strokeDasharray="1 5" />
+      {boss && <path d="M-36 -23 L-40 -53 -15 -35 0 -62 15 -35 40 -53 36 -23Z" />}
+      {[1, -1].map(side => (
+        <g key={side} transform={`scale(${side} 1)`}>
+          <path d={`M10 -20 Q${56 + variant * 4} -26 50 -53 Q64 -22 29 0 L12 5Z`} />
+          <path d="M0 -28 L15 -23 37 -14 30 11 23 14 18 34 0 47" />
+          <path d="M4 8 L30 -5 17 9 7 12Z" fill="currentColor" />
+          <path d="M6 25 L16 21 10 38Z M32 10 L53 2 31 24 27 44 22 25Z" />
+          <path d="M3 -17 L12 -9 27 -13 M4 18 L19 14 M0 41 L3 29" fill="none" />
+        </g>
+      ))}
+      <path d="M0 -24 L5 -12 0 0 -5 -12Z" fill="currentColor" />
+    </svg>
+  );
+}
+
+const STRIKE_LABELS = { lash: 'Soul Lash', pierce: 'Mind Pierce', deflect: 'Deflect', incoming: 'Soul Damage' };
+
+function DamageNumbers({ strike }: { strike?: AbyssStrike }) {
+  const previous = useRef(strike);
+  const [hits, setHits] = useState<AbyssStrike[]>([]);
+  useEffect(() => {
+    if (strike && strike !== previous.current) {
+      setHits(current => [...current.filter(hit => hit.source !== strike.source), strike]);
+    }
+    previous.current = strike;
+  }, [strike]);
+
+  return hits.map(hit => (
+    <span key={hit.id} className={`sf-hit ${hit.source}`}
+      onAnimationEnd={() => setHits(current => current.filter(h => h.id !== hit.id))}>
+      {STRIKE_LABELS[hit.source]} <b>{hit.source === 'incoming' ? '+' : '−'}{formatNumber(hit.damage)}</b>
+    </span>
+  ));
+}
+
+function ActivityTitle({ path, running }: { path: SoulSubPathId; running: boolean }) {
+  const Icon = { innerAbyss: Flame, projection: Orbit, meditation: Brain }[path];
+  return (
+    <h3 className="panel-title sf-activity">
+      <Icon size={17} /> {SOUL_SUBPATH_META[path].name}
+      {running && <span className="badge jade">Active</span>}
+    </h3>
+  );
+}
+
+interface PanelProps { stats: SoulStats; running: boolean }
+
+function Abyss({ stats, running }: PanelProps) {
+  const { state, onSoulCommand, onStopAction } = useGame();
+  const sf = state.soulForging;
+  const a = sf.innerAbyss;
+  const farm = a.mode === 'farm';
+  const layer = running ? a.currentLayer : farm ? a.farmLayer : a.startingCheckpoint;
+  const { enemy, skill, boss, maxHp } = abyssEncounter(a);
+  const casting = running && a.castMs > 0;
+  const routeLocked = running || (state.activeAction.type === 'soulCultivation' && state.activeAction.resume === 'innerAbyss');
+  const lock = abyssRequirement(state, layer);
+  return (
+    <>
+      <div className="sf-row">
+        <div className="sf-tags">
+          <button className="btn btn-sm" aria-pressed={!farm} disabled={routeLocked}
+            onClick={() => onSoulCommand({ type: 'push', checkpoint: a.startingCheckpoint })}>Push</button>
+          <button className="btn btn-sm" aria-pressed={farm} disabled={routeLocked || !a.highestLayerCleared}
+            onClick={() => onSoulCommand({ type: 'farm', layer: a.farmLayer })}>Farm</button>
+        </div>
+        {farm ? (
+          <select aria-label="Farm layer" value={a.farmLayer} disabled={routeLocked}
+            onChange={e => onSoulCommand({ type: 'farm', layer: Number(e.target.value) })}>
+            {Array.from({ length: a.highestLayerCleared }, (_, i) => (
+              <option key={i} value={i + 1}>Layer {i + 1}{(i + 1) % 11 === 0 && ' • Boss'}</option>
+            ))}
+          </select>
+        ) : (
+          <select aria-label="Starting checkpoint" value={a.startingCheckpoint} disabled={routeLocked}
+            onChange={e => onSoulCommand({ type: 'push', checkpoint: e.target.value === '23' ? 23 : e.target.value === '12' ? 12 : 1 })}>
+            {([1, 12, 23] as const).map(n => (
+              <option key={n} value={n} disabled={!!abyssRequirement(state, n)}>L{n} • {WORLD_REALMS[SOUL_REALMS[abyssTier(n)]].name} • Lv {[1, 51, 81][abyssTier(n)]}</option>
+            ))}
+          </select>
+        )}
+      </div>
+      <div className={`sf-arena${casting ? ' casting' : ''}`}>
+        <div className="sf-row">
+          <span className="badge">Layer {layer} / 33</span>
+          <span>{a.highestLayerCleared} cleared</span>
+        </div>
+        <div className="sf-target">
+          <DemonMask boss={layer % 11 === 0} variant={running ? a.enemyIndex : 0} />
+          <DamageNumbers strike={a.lastStrike} />
+          <DamageNumbers strike={a.lastSoulHit} />
+        </div>
+        <h3 className="serif">{running ? enemy.name : `${farm ? 'Farm' : 'Push from'} Layer ${layer}`}</h3>
+        {running ? <>
+          <div className="sf-row">
+            <span>{boss ? 'Boss' : 'Heart Demon'} • {enemy.min}–{enemy.max} damage</span>
+            <strong>{a.hp} / {maxHp} HP</strong>
+          </div>
+          <Meter key={a.kills} label="Heart Demon health" value={a.hp} max={maxHp} color="#ef718e" />
+          <div className="sf-row sf-cast" role="status">
+            {casting ? <><strong>{skill.name} • {skill.damage} damage</strong><strong>Deflect! {seconds(a.castMs)}</strong></>
+              : a.stunMs ? `Stunned • ${seconds(a.stunMs)}` : <>Next hit • {seconds(enemy.interval - a.attackMs)} <span>{a.attacks}/3 to charge</span></>}
+          </div>
+          <Meter loop={!casting} label={casting ? 'Deflect window' : 'Enemy attack'} color={casting ? '#fcd34d' : '#ac87ed'}
+            value={casting ? a.castMs : a.attackMs} max={casting ? skill.ms * (1 + stats.window / 100) : enemy.interval} />
+          <small>{a.lastHit || 'Soul Lash attacks automatically.'} {a.debuffMs > 0 && `• Debuffed ${seconds(a.debuffMs)}`}</small>
+        </> : <>
+          <span>{farm ? 'Repeat this cleared layer, even after automatic recovery.' : 'Defeat ten Heart Demons and a boss. Forced recovery resets the push to your checkpoint.'}</span>
+          <small>{lock || (a.highestLayerCleared ? `Last clear: Layer ${a.highestLayerCleared}` : 'Clear a layer to unlock Farm mode.')}</small>
+        </>}
+      </div>
+      <div className="sf-skills">
+        <div className="sf-lash"><Zap size={17} /> Soul Lash<small>{stats.lashMin}–{stats.lashMax} / {seconds(stats.lashMs)}</small>
+          <Meter loop label="Soul Lash" color="var(--jade)" max={stats.lashMs} value={running ? a.lashMs : 0} />
+        </div>
+        <button className={`btn ${casting ? 'btn-gold' : ''}`} disabled={!casting}
+          onClick={() => onSoulCommand({ type: 'technique', skill: 'deflect' })}>
+          <Shield size={17} /> Deflect<small>{casting ? `Block • ${deflectDamage(stats, skill)} hit` : 'Block & reflect'}</small>
+        </button>
+        <button className="btn" disabled={!running || a.pierceMs > 0}
+          onClick={() => onSoulCommand({ type: 'technique', skill: 'pierce' })}>
+          <Swords size={17} /> Mind Pierce<small>{a.pierceMs ? seconds(a.pierceMs) : `${stats.lash * 3} hit • 15s`}</small>
+        </button>
+        <button className="btn" disabled={!running || a.lockMs > 0}
+          onClick={() => onSoulCommand({ type: 'technique', skill: 'lock' })}>
+          <Lock size={17} /> Mind Lock<small>{a.lockMs ? seconds(a.lockMs) : `Stun • ${stats.lockMs / 1000}s`}</small>
+        </button>
+      </div>
+      <button className={`btn ${running ? '' : 'btn-jade'}`} disabled={sf.injured || !!lock}
+        onClick={running ? onStopAction : () => onSoulCommand({ type: 'start', path: 'innerAbyss' })}>
+        {running ? 'Leave Abyss' : farm ? `Farm Layer ${layer}` : `Enter Layer ${layer}`}
+      </button>
+    </>
+  );
+}
+
+function Projection({ stats, running }: PanelProps) {
+  const { state, onSoulCommand, onStopAction } = useGame();
+  const sf = state.soulForging;
+  const count = cloneCount(stats.level);
+  const [realm, setRealm] = useState(() => PROJECTION_REALMS.find(m => m.id === sf.clones[0].mission)?.realm ?? 'mortal');
+  const cores = state.inventory.demon_core ?? 0;
+  return (
+    <>
+      <div className="sf-row">
+        <strong>Soul Clones • {count} / 3</strong>
+        <button className={`btn btn-sm ${running ? '' : 'btn-jade'}`} disabled={sf.injured || !sf.clones.slice(0, count).some(c => c.mission)}
+          onClick={running ? onStopAction : () => onSoulCommand({ type: 'start', path: 'projection' })}>
+          {running ? 'Recall Clones' : 'Dispatch Clones'}
+        </button>
+      </div>
+      {sf.clones.slice(0, count).map((clone, i) => {
+        const mission = PROJECTION_REALMS.find(m => m.id === clone.mission);
+        const preview = mission && missionPreview(state, mission, stats);
+        return (
+          <div key={i} className="sf-well sf-stack">
+            <label className="sf-row">Clone {i + 1}
+              <select value={clone.mission ?? ''} onChange={e => onSoulCommand({ type: 'assign', clone: i, mission: e.target.value || null })}>
+                <option value="">Unassigned</option>
+                {PROJECTION_REALMS.map(m => (
+                  <option key={m.id} value={m.id} disabled={!!missionRequirement(state, m)}>{m.name} • Lv {m.level}</option>
+                ))}
+              </select>
+            </label>
+            {preview && <>
+              <div className="sf-row">
+                <span>{preview.chance}% success • +{preview.failure} on failure</span>
+                <span>{clone.reformMs ? `Re-forming • ${seconds(clone.reformMs)}` : `${running ? '' : 'Ready • '}${seconds(Math.max(0, preview.duration - clone.elapsedMs))}`}</span>
+              </div>
+              <Meter loop label={`Clone ${i + 1}`} value={clone.reformMs ? preview.reform - clone.reformMs : clone.elapsedMs}
+                max={clone.reformMs ? preview.reform : preview.duration} color={clone.reformMs ? '#fb7185' : 'var(--jade)'} />
+              {clone.reformMs > 0 && clone.result && <small>{clone.result}</small>}
+            </>}
+          </div>
+        );
+      })}
+      {count < sf.clones.length && (
+        <div className="sf-locked-clones">
+          {sf.clones.slice(count).map((_, i) => (
+            <div key={count + i} className="sf-well sf-locked-clone">
+              <Lock size={15} aria-hidden="true" />
+              <div>
+                <strong>Clone {count + i + 1}</strong>
+                <small>Unlocks at Lv {count + i === 1 ? 40 : 75}</small>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="sf-row">
+        <strong>Demon Cores: {cores} • Upgrades {sf.upgradeLevel}/10</strong>
+        {sf.upgradeLevel < 10 && <button className="btn btn-xs btn-gold" disabled={cores < stats.upgradeCost} onClick={() => onSoulCommand({ type: 'upgrade' })}>
+          {sf.upgradeLevel % 2 ? '−4% failure damage' : '+2% success'} • {stats.upgradeCost} cores
+        </button>}
+      </div>
+      <div className="sf-tabs">
+        {SOUL_REALMS.map(r => <button className="btn btn-sm" key={r} aria-pressed={realm === r}
+          onClick={() => setRealm(r)}>{WORLD_REALMS[r].name.split(' ')[0]}</button>)}
+      </div>
+      {PROJECTION_REALMS.filter(m => m.realm === realm).map(m => {
+        const requirement = missionRequirement(state, m);
+        const preview = missionPreview(state, m, stats);
+        return (
+          <div key={m.id} className={`sf-realm${preview.count ? ' assigned' : ''}`}>
+            <div className="sf-row"><strong>Lv {m.level} • {m.name}</strong>
+              {m.key && <span className="badge gold">Secret</span>}
+            </div>
+            <span>{preview.chance}% • {seconds(preview.duration)} • {formatNumber(Math.round(m.xp * stats.xp))} XP • +{preview.failure} damage{m.backlash && ` (incl. ${m.backlash} backlash)`}</span>
+            <small>{m.drops.map(id => ITEMS[id].name).join(' • ')}</small>
+            {requirement ? <small className="sf-warn">Requires {requirement}</small> :
+              <div className="sf-tags">{sf.clones.slice(0, count).map((c, i) =>
+                <button key={i} className="btn btn-xs" aria-pressed={c.mission === m.id}
+                  onClick={() => onSoulCommand({ type: 'assign', clone: i, mission: c.mission === m.id ? null : m.id })}>
+                  {c.mission === m.id ? 'Remove' : 'Assign'} #{i + 1}
+                </button>)}</div>}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+export function SoulForgingView() {
+  const { state, onSoulCommand, onStopAction } = useGame();
+  const sf = state.soulForging;
+  const stats = getSoulStats(state);
+  const { book, level } = stats;
+  const progress = getLevelProgress(state.skills.soulCultivation.xp);
+  const bonuses = getSoulForgingGlobalBonuses(state);
+  const cap = getSoulCap(state);
+  const capped = !progress.isMax && level >= cap.level;
+  const action = state.activeAction.type === 'soulCultivation' ? state.activeAction : null;
+  const active = action?.subPath;
+  const meditating = active === 'meditation';
+  const stage = getPathStage('soul', state.paths.soul.stageIndex);
+  return (
+    <div className="sf-page">
+      <div className="sf-stack sf-summary">
+        <section className="panel m2-path-progress m2-natural-path" style={{ borderColor: `${DAO_PATHS.soul.color}44` }}>
+          <PathStageHeader path="soul" worldRealm={state.worldRealm} stage={stage}>
+            <span className="badge">+{bonuses.accuracyMultPct}% Accuracy</span>
+            <span className="badge">+{bonuses.critChance}% Crit</span>
+            <span className="badge">+{bonuses.mentalResistance} Mental Resistance</span>
+          </PathStageHeader>
+          <PathProgressBar label={`Soul Forging XP • Lv ${level} / 99`} color={DAO_PATHS.soul.color} pct={progress.pct}
+            value={progress.isMax ? 'Eternal Apex Reached' : capped ? 'XP paused'
+              : `${formatNumber(progress.xpIntoLevel)} / ${formatNumber(progress.xpNeededForNext)} (${Math.floor(progress.pct)}%)`} />
+          <div className="sf-row">
+            <span>Body Refining Lv {cap.bodyLevel}</span>
+            <span>Soul limit (+25%) • Lv {cap.bodyCap}</span>
+          </div>
+          {cap.requirement && <small className={capped ? 'sf-warn' : ''}>Beyond Lv {Math.max(level, cap.level)}: {cap.requirement}.</small>}
+          <PathProgressBar label={sf.injured ? 'Soul Injury • −30% recovery' : 'Soul Damage'}
+            value={`${Math.ceil(sf.damage)} / 100`} pct={sf.damage} color={sf.injured ? '#fb7185' : '#f472b6'} />
+        </section>
+        <ManualPicker skill="soulCultivation" manual={ITEMS[book.id]} />
+        <section className="panel sf-stack">
+          <div className="sf-row">
+            <ActivityTitle path="meditation" running={meditating} />
+            {sf.damage > 0 && !(meditating && sf.injured) && (
+              <button className={`btn btn-sm ${meditating ? '' : 'btn-jade'}`}
+                onClick={meditating ? onStopAction : () => onSoulCommand({ type: 'start', path: 'meditation' })}>
+                {meditating ? 'Stop Meditation' : 'Begin Meditation'}
+              </button>
+            )}
+          </div>
+          <MeditatingSilhouetteStage theme="mind" tier={book.tier} manualName={book.name}
+            accentColor={book.accentColor} isTraining={meditating} />
+          <div className="sf-row">
+            <strong>{stats.recovery.toFixed(2)} recovered / s</strong>
+            <span>{sf.damage ? `${Math.ceil(sf.damage / stats.recovery)}s to full recovery` : 'Soul at peace'}</span>
+          </div>
+          {action?.resume && <small>Resuming {SOUL_SUBPATH_META[action.resume].name} at zero Soul Damage.</small>}
+        </section>
+      </div>
+      <div className="sf-stack">
+        <section className="panel sf-stack sf-workbench">
+          <ActivityTitle path="innerAbyss" running={active === 'innerAbyss'} />
+          <Abyss stats={stats} running={active === 'innerAbyss'} />
+        </section>
+        <SoulGearBonuses stats={stats} />
+        <Automation stats={stats} />
+      </div>
+      <section className="panel sf-stack sf-workbench sf-projection">
+        <ActivityTitle path="projection" running={active === 'projection'} />
+        <Projection stats={stats} running={active === 'projection'} />
+      </section>
+      <section className="panel sf-stack sf-roadmap">
+        <RealmRoadmap key={stage.worldRealm} path="soul" stageIndex={stage.index}
+          progressPct={progress.pct} initialPlane={stage.worldRealm} />
+      </section>
+    </div>
+  );
+}

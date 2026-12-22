@@ -38,11 +38,11 @@ export const DAO_PATHS: Record<DaoPathId, DaoPathMeta> = {
   soul: {
     id: 'soul',
     name: 'Soul',
-    essenceName: 'Soul Force',
+    essenceName: 'Soul Forging XP',
     color: '#c084fc',
-    tagline: 'Inner Abyss, Spirit Charting & Will Tempering',
+    tagline: 'Inner Abyss & Soul Projection',
     description:
-      'Train three independent 0-33 Soul Forging paths (total 99) with no bottlenecks to strengthen Mental Resistance, Global Accuracy, and Critical Strike Chance.',
+      'Explore the Inner Abyss and project Soul Clones to strengthen Mental Resistance, Global Accuracy and Critical Strike Chance.',
     bonusSummary: '+Mental Resistance, +Global Accuracy %, +Crit Chance %',
   },
 };
@@ -473,8 +473,7 @@ function buildPathStages(path: DaoPathId): RealmStageDef[] {
           : `${realmName} (${stageLabel})`;
 
       const isAscensionGate = Boolean(bp.ascendsTo && isLastInRealm);
-      // Body Refining has no bottlenecks and advances naturally when Blood Essence fills
-      const isAutoStage = path === 'body' ? true : Boolean(bp.autoBreakthrough);
+      const isAutoStage = path !== 'cultivation' || Boolean(bp.autoBreakthrough);
       const isMajorBreakthrough = !isAutoStage && isLastInRealm && !isVeryLast;
 
       const qiRequired = bp.noSubStages

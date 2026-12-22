@@ -19,6 +19,7 @@ import {
   Flower2,
   Footprints,
   Gem,
+  Hand,
   Heart,
   Hexagon,
   Leaf,
@@ -43,9 +44,53 @@ import {
   Swords,
   Utensils,
   Wind,
+  Wrench,
   Zap,
 } from 'lucide-react';
-import { QuestSpeakerId, SkillId, SpellIconId } from '../types/game';
+import { EquipmentSlot, QuestSpeakerId, SkillId, SkillLoadoutSlot, SpellIconId } from '../types/game';
+
+const SLOT_ICONS = {
+  head: Crown,
+  talismanPouch: ScrollText,
+  chest: Shirt,
+  arrayPlate: Hexagon,
+  mainHand: Sword,
+  offHand: Shield,
+  boots: Footprints,
+  consumable: FlaskConical,
+  companion: PawPrint,
+  utility1: Settings,
+  utility2: Settings,
+  utility3: Settings,
+  tool: Wrench,
+  gloves: Hand,
+};
+
+export const EquipmentSlotIcon: React.FC<{
+  slot: EquipmentSlot | SkillLoadoutSlot;
+  size?: number;
+  color?: string;
+}> = ({ slot, size = 21, color = 'rgba(148, 163, 184, 0.52)' }) => {
+  if (slot === 'legs') {
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke={color}
+        strokeWidth="1.7"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+      >
+        <path d="M6 3h12l-1.5 18h-3.5l-1-9-1 9H7.5L6 3z" />
+      </svg>
+    );
+  }
+  const Icon = SLOT_ICONS[slot];
+  return <Icon size={size} strokeWidth={1.7} color={color} />;
+};
 
 export const DaoEmblem: React.FC<{ size?: number }> = ({ size = 22 }) => (
   <svg

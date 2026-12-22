@@ -25,13 +25,17 @@ import {
   WORLD_REALMS,
 } from '../data/realms';
 import { SKILL_ORDER, SKILLS } from '../data/skills';
+import { SOUL_THRESHOLDS } from '../data/soulForging';
 import {
+  ADMIN_SOUL_ITEM_IDS,
   adminAddResources,
   adminCompleteQuests,
   adminFillMasteryPools,
   adminFillPathEssence,
   adminGrantBreakthroughKit,
   adminGrantGearKit,
+  adminGrantSoulKit,
+  adminItemUnlocked,
   adminSetPathStage,
   adminSetSkillLevel,
   adminSetWorldRealm,
@@ -40,9 +44,11 @@ import {
 } from '../engine/admin';
 import { adminTriggerDeath } from '../engine/death';
 import { getSkillLevel } from '../engine/modifiers';
+import { adminSetSoulDamage } from '../engine/soulForging';
 import { useGame } from '../state/GameContext';
 import { DaoPathId, ItemDef, SkillId, WorldRealmId } from '../types/game';
 import { ItemGlyph } from './Icons';
+import { HoveredDropState, ItemHoverTooltip } from './ItemHoverTooltip';
 
 type AdminItemFilterId =
   | 'all'
@@ -56,6 +62,7 @@ type AdminItemFilterId =
   | 'ores_mats'
   | 'breakthrough'
   | 'manuals'
+  | 'soul'
   | 'skill_gear'
   | 'maps_misc';
 
@@ -120,7 +127,12 @@ const ADMIN_ITEM_FILTERS: { id: AdminItemFilterId; label: string; match: (it: It
   {
     id: 'manuals',
     label: 'Manuals',
-    match: (it) => it.category === 'body_manual' || it.category === 'qi_manual',
+    match: (it) => it.category === 'body_manual' || it.category === 'qi_manual' || it.category === 'mind_scripture',
+  },
+  {
+    id: 'soul',
+    label: 'Soul Forging',
+    match: (it) => ADMIN_SOUL_ITEM_IDS.has(it.id),
   },
   {
     id: 'skill_gear',
@@ -160,8 +172,15 @@ export const SettingsView: React.FC = () => {
   const [itemCategoryFilter, setItemCategoryFilter] = useState<AdminItemFilterId>('all');
   const [itemRealmFilter, setItemRealmFilter] = useState<'all' | WorldRealmId>('all');
   const [spawnQtyPreset, setSpawnQtyPreset] = useState<number>(10);
+  const [hoveredItem, setHoveredItem] = useState<HoveredDropState | null>(null);
 
   const adminEnabled = Boolean(state.settings.adminMode);
+  const { damage, injured } = state.soulForging;
+  const setSoulDamage = (amount: number) =>
+    onRunAdmin(
+      (s) => adminSetSoulDamage(s, amount),
+      amount === 100 ? 'Triggered Soul Injury' : amount === 0 ? 'Soul fully healed' : `Soul Damage set to ${amount}`
+    );
 
   const allItemsList = useMemo(() => Object.values(ITEMS), []);
 
@@ -459,10 +478,10 @@ export const SettingsView: React.FC = () => {
                   type="button"
                   className="btn btn-xs btn-gold"
                   onClick={() =>
-                    onRunAdmin((s) => adminFillPathEssence(s), 'Filled All 3 Path Reserves')
+                    onRunAdmin((s) => adminFillPathEssence(s), 'Filled Qi and Body Reserves')
                   }
                 >
-                  Fill All 3 Reserves (100%)
+                  Fill Qi &amp; Body Reserves (100%)
                 </button>
               </div>
 
@@ -509,19 +528,21 @@ export const SettingsView: React.FC = () => {
                         ))}
                       </select>
                       <div style={{ display: 'flex', gap: 5 }}>
-                        <button
-                          type="button"
-                          className="btn btn-xs btn-jade"
-                          style={{ flex: 1 }}
-                          onClick={() =>
-                            onRunAdmin(
-                              (s) => adminFillPathEssence(s, p),
-                              `Filled ${meta.name} Reserve`
-                            )
-                          }
-                        >
-                          Fill Reserve
-                        </button>
+                        {p !== 'soul' && (
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-jade"
+                            style={{ flex: 1 }}
+                            onClick={() =>
+                              onRunAdmin(
+                                (s) => adminFillPathEssence(s, p),
+                                `Filled ${meta.name} Reserve`
+                              )
+                            }
+                          >
+                            Fill Reserve
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="btn btn-xs"
@@ -540,6 +561,44 @@ export const SettingsView: React.FC = () => {
                   );
                 })}
               </div>
+            </div>
+
+            <div style={{ padding: 11, borderRadius: 'var(--radius-sm)', background: 'var(--bg-inset)', border: '1px solid var(--border-subtle)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div className="meta-row" style={{ flexWrap: 'wrap', gap: 6 }}>
+                <strong style={{ fontSize: 12, color: DAO_PATHS.soul.color }}>Soul Forging</strong>
+                <span className="mono" style={{ fontSize: 11.5, color: injured ? 'var(--crimson-soft)' : 'var(--text-secondary)' }}>
+                  Soul Damage: {Math.ceil(damage)}/100{injured && ' • Injured'}
+                </span>
+              </div>
+              <form
+                style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 5 }}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setSoulDamage(Number(new FormData(e.currentTarget).get('damage')));
+                }}
+              >
+                <input
+                  aria-label="Soul Damage"
+                  name="damage"
+                  type="number"
+                  className="input mono"
+                  min={0}
+                  max={100}
+                  required
+                  defaultValue={50}
+                  style={{ width: 65, fontSize: 11.5, padding: '4px 6px' }}
+                />
+                <button type="submit" className="btn btn-xs btn-jade">Set Damage</button>
+                {[...SOUL_THRESHOLDS, 99].map((amount) => (
+                  <button key={amount} type="button" className="btn btn-xs" onClick={() => setSoulDamage(amount)}>
+                    {amount}%
+                  </button>
+                ))}
+                <button type="button" className="btn btn-xs btn-crimson" onClick={() => setSoulDamage(100)}>
+                  Test Injury (100%)
+                </button>
+                <button type="button" className="btn btn-xs" onClick={() => setSoulDamage(0)}>Fully Heal</button>
+              </form>
             </div>
 
             {/* 3. Skills, Resources & Unlocks */}
@@ -743,6 +802,27 @@ export const SettingsView: React.FC = () => {
                   >
                     All Qi Manuals
                   </button>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-gold"
+                    onClick={() => onRunAdmin((s) => adminGrantSoulKit(s, 'mind_scripture'), 'Unlocked All Mind Scriptures')}
+                  >
+                    All Mind Scriptures
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    onClick={() => onRunAdmin((s) => adminGrantSoulKit(s, 'skill_gear'), 'Granted All Soul Gear')}
+                  >
+                    All Soul Gear
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-xs"
+                    onClick={() => onRunAdmin((s) => adminGrantSoulKit(s, 'material'), 'Granted 50 of Each Soul Material and Blueprint & Unlocked Secret Realm Keys')}
+                  >
+                    Soul Materials &amp; Blueprints (×50) + Keys
+                  </button>
                 </div>
               </div>
             </div>
@@ -835,9 +915,10 @@ export const SettingsView: React.FC = () => {
 
               {/* Scrollable Categorized Item Grid */}
               <div
+                onScroll={() => setHoveredItem(null)}
                 style={{
                   display: 'grid',
-                  gridTemplateColumns: 'repeat(auto-fill, minmax(265px, 1fr))',
+                  gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 265px), 1fr))',
                   gap: 6,
                   maxHeight: 340,
                   overflowY: 'auto',
@@ -846,18 +927,17 @@ export const SettingsView: React.FC = () => {
               >
                 {filteredSpawnItems.map((it) => {
                   const rar = RARITY_META[it.rarity];
-                  const isManual = it.category === 'body_manual' || it.category === 'qi_manual';
-                  const manualOwned =
-                    it.category === 'body_manual'
-                      ? Boolean(state.unlockedBodyManuals?.includes(it.id))
-                      : it.category === 'qi_manual'
-                        ? Boolean(state.unlockedQiManuals?.includes(it.id))
-                        : false;
-                  const owned = isManual ? (manualOwned ? 1 : 0) : state.inventory[it.id] ?? 0;
+                  const unlocked = adminItemUnlocked(state, it);
+                  const showItem = (e: React.SyntheticEvent<HTMLDivElement>) =>
+                    setHoveredItem({ itemId: it.id, anchorRect: e.currentTarget.getBoundingClientRect() });
 
                   return (
                     <div
                       key={it.id}
+                      onMouseEnter={showItem}
+                      onMouseLeave={() => setHoveredItem(null)}
+                      onFocus={showItem}
+                      onBlur={() => setHoveredItem(null)}
                       style={{
                         padding: '6px 8px',
                         borderRadius: 'var(--radius-sm)',
@@ -895,24 +975,23 @@ export const SettingsView: React.FC = () => {
                               textOverflow: 'ellipsis',
                               whiteSpace: 'nowrap',
                             }}
-                            data-tooltip={it.name}
-                            data-tooltip-sub={`${formatItemCategory(it.category)} • ${it.id}`}
                           >
                             {it.name}
                           </div>
-                          <div style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>
-                            {WORLD_REALMS[it.worldRealm].name.split(' ')[0]} •{' '}
-                            {formatItemCategory(it.category)} •{' '}
-                            {isManual ? (manualOwned ? 'Unlocked' : 'Locked') : `Owned ${owned}`}
+                          <div style={{ fontSize: 9.5, color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {WORLD_REALMS[it.worldRealm].name.split(' ')[0]} • {formatItemCategory(it.category)}
                           </div>
                         </div>
                       </div>
-                      <div style={{ display: 'flex', gap: 3, flexShrink: 0 }}>
-                        {isManual ? (
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+                        <span style={{ fontSize: 9.5, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                          {unlocked !== undefined ? (unlocked ? 'Unlocked' : 'Locked') : `Owned ${state.inventory[it.id] ?? 0}`}
+                        </span>
+                        {unlocked !== undefined ? (
                           <button
                             type="button"
-                            className={`btn btn-xs ${manualOwned ? '' : 'btn-jade'}`}
-                            disabled={manualOwned}
+                            className={`btn btn-xs ${unlocked ? '' : 'btn-jade'}`}
+                            disabled={unlocked}
                             style={{ padding: '2px 7px', fontSize: 10 }}
                             onClick={() =>
                               onRunAdmin(
@@ -921,10 +1000,10 @@ export const SettingsView: React.FC = () => {
                               )
                             }
                           >
-                            {manualOwned ? 'Owned' : 'Unlock'}
+                            {unlocked ? 'Owned' : 'Unlock'}
                           </button>
                         ) : (
-                          <>
+                          <div style={{ display: 'flex', gap: 3 }}>
                             <button
                               type="button"
                               className="btn btn-xs"
@@ -951,7 +1030,7 @@ export const SettingsView: React.FC = () => {
                             >
                               +{spawnQtyPreset}
                             </button>
-                          </>
+                          </div>
                         )}
                       </div>
                     </div>
@@ -963,6 +1042,7 @@ export const SettingsView: React.FC = () => {
                   </div>
                 )}
               </div>
+              {hoveredItem && <ItemHoverTooltip hovered={hoveredItem} state={state} />}
             </div>
           </div>
         )}

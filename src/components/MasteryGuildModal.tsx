@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import {
   getMasteryGuildSummary,
+  getMasteryProgress,
   MASTERY_RANKS,
 } from '../data/masteryGuild';
 import { SIDEBAR_COMBAT_SKILLS, SKILLS } from '../data/skills';
@@ -181,7 +182,7 @@ export const MasteryGuildModal: React.FC<MasteryGuildModalProps> = ({
               <div className="m2-guild-select-list">
                 {SIDEBAR_COMBAT_SKILLS.map((cid: CombatSkillId) => {
                   const meta = SKILLS[cid];
-                  const cSum = getMasteryGuildSummary(state, cid);
+                  const cSum = selectedSkill === cid ? summary : getMasteryProgress(state, cid);
                   const active = selectedSkill === cid;
                   return (
                     <button

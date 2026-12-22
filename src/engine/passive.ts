@@ -73,14 +73,20 @@ function awardPassiveSkillXp(
   };
 }
 
-// Called inside tickGameState on EVERY real-time & offline tick!
+export function hasActivePassiveWork(state: GameState): boolean {
+  return (
+    state.farmingPlots.some((p) => p.unlocked && p.cropId) ||
+    state.beastEnclosures.some((e) => e.unlocked && e.beastId)
+  );
+}
+
 export function tickPassiveSkills(
   state: GameState,
   deltaMs: number,
   rng: () => number
 ): GameState {
   const dtSec = deltaMs / 1000;
-  if (dtSec <= 0) return state;
+  if (dtSec <= 0 || !hasActivePassiveWork(state)) return state;
 
   const farmGear = getSkillEquipmentStats(state, 'farming');
   const tameGear = getSkillEquipmentStats(state, 'beastTaming');

@@ -1,19 +1,14 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronRight,
-  Crown,
-  FlaskConical,
-  Footprints,
-  Hand,
   Lock,
-  Settings,
   Shield,
-  Shirt,
   Sparkles,
-  Wrench,
   X,
 } from 'lucide-react';
 import { ITEMS, RARITY_META } from '../data/items';
+import { isWorldRealmUnlocked, WORLD_REALMS } from '../data/realms';
+import { SOUL_GEAR_BY_ID, SOUL_SLOTS } from '../data/soulGear';
 import {
   countEquippedSkillGear,
   EquipableSkillId,
@@ -22,53 +17,16 @@ import {
   SKILL_LOADOUT_SLOTS,
 } from '../data/skillGear';
 import { SKILLS } from '../data/skills';
-import { getSkillEquipmentStats } from '../engine/modifiers';
+import { getSkillEquipmentStats, getSkillLevel } from '../engine/modifiers';
 import { formatNumber } from '../engine/xp';
 import { useGame } from '../state/GameContext';
 import { SkillLoadoutSlot } from '../types/game';
 import { getScaledViewport, getUiScale } from '../utils/uiScale';
-import { ItemGlyph, SkillIcon } from './Icons';
+import { EquipmentSlotIcon, ItemGlyph, SkillIcon } from './Icons';
 import { HoveredDropState, ItemHoverTooltip } from './ItemHoverTooltip';
 
 interface SkillEquipmentPopupProps {
   skill: EquipableSkillId;
-}
-
-function renderEmptySlotIcon(slot: SkillLoadoutSlot) {
-  const props = { size: 21, strokeWidth: 1.7, color: 'rgba(148, 163, 184, 0.54)' };
-  switch (slot) {
-    case 'tool':
-      return <Wrench {...props} />;
-    case 'head':
-      return <Crown {...props} />;
-    case 'chest':
-      return <Shirt {...props} />;
-    case 'legs':
-      return (
-        <svg
-          width="21"
-          height="21"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="rgba(148, 163, 184, 0.54)"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M6 3h12l-1.5 18h-3.5l-1-9-1 9H7.5L6 3z" />
-        </svg>
-      );
-    case 'boots':
-      return <Footprints {...props} />;
-    case 'gloves':
-      return <Hand {...props} />;
-    case 'utility1':
-    case 'utility2':
-      return <Settings {...props} />;
-    case 'consumable':
-      return <FlaskConical {...props} />;
-  }
 }
 
 const DOCK_MIN_PCT = 20;
@@ -104,6 +62,7 @@ export const SkillEquipmentPopup: React.FC<SkillEquipmentPopupProps> = ({ skill 
 
   const railRef = useRef<HTMLDivElement | null>(null);
   const popupRef = useRef<HTMLDivElement | null>(null);
+  const popupOpeningHeight = useRef(0);
   const suppressClickRef = useRef(false);
   const [railTopPx, setRailTopPx] = useState<number | null>(null);
   const [popupTopPx, setPopupTopPx] = useState<number | null>(null);
@@ -126,7 +85,13 @@ export const SkillEquipmentPopup: React.FC<SkillEquipmentPopupProps> = ({ skill 
     setHoveredEquip(null);
   }, [skill]);
 
-  // Compute clamped rail & popup vertical positions in scaled UI px so neither ever clips!
+  // Keep the same anchor while the slot picker expands and while dragging the rail.
+  useLayoutEffect(() => {
+    if (open && popupRef.current) {
+      popupOpeningHeight.current = popupRef.current.getBoundingClientRect().height / getUiScale();
+    }
+  }, [open]);
+
   useLayoutEffect(() => {
     const { vh } = getScaledViewport();
     const scale = getUiScale();
@@ -140,13 +105,12 @@ export const SkillEquipmentPopup: React.FC<SkillEquipmentPopupProps> = ({ skill 
     setRailTopPx(clampedCenter - railH / 2);
 
     if (open && popupRef.current) {
-      const popH = popupRef.current.getBoundingClientRect().height / scale;
-      const minPopTop = TOP_SAFE_PX;
-      const maxPopTop = Math.max(minPopTop, vh - BOTTOM_SAFE_PX - popH);
-      const desiredPopTop = clampedCenter - popH / 2;
-      setPopupTopPx(Math.max(minPopTop, Math.min(maxPopTop, desiredPopTop)));
+      const expandedHeight = parseFloat(getComputedStyle(popupRef.current).maxHeight);
+      const maxPopTop = vh - BOTTOM_SAFE_PX - expandedHeight;
+      const desiredPopTop = clampedCenter - popupOpeningHeight.current / 2;
+      setPopupTopPx(Math.max(TOP_SAFE_PX, Math.min(maxPopTop, desiredPopTop)));
     }
-  }, [dockTopPct, open, selectedSlot, viewportVersion]);
+  }, [dockTopPct, open, viewportVersion]);
 
   const handleRailPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
@@ -208,6 +172,8 @@ export const SkillEquipmentPopup: React.FC<SkillEquipmentPopupProps> = ({ skill 
   const equippedCount = countEquippedSkillGear(state, skill);
   const utility2Locked = state.unlockedSkillUtilitySlots < 2;
 
+  const soulSlots: Partial<Record<SkillLoadoutSlot, string>> = skill === 'soulCultivation' ? SOUL_SLOTS : {};
+  const slotLabel = (slot: SkillLoadoutSlot) => soulSlots[slot] ?? getSlotMeta(slot).label;
   const selectedSlotMeta = selectedSlot ? getSlotMeta(selectedSlot) : null;
 
   // Matching equipable items from Spatial Ring for the currently selected slot
@@ -235,7 +201,7 @@ export const SkillEquipmentPopup: React.FC<SkillEquipmentPopupProps> = ({ skill 
   };
 
   const renderSlotButton = (slot: SkillLoadoutSlot) => {
-    const meta = getSlotMeta(slot);
+    const label = slotLabel(slot);
     const isLocked = slot === 'utility2' && utility2Locked;
     const itemId = isLocked ? null : loadout[slot];
     const item = itemId ? ITEMS[itemId] : null;
@@ -248,6 +214,7 @@ export const SkillEquipmentPopup: React.FC<SkillEquipmentPopupProps> = ({ skill 
       <button
         key={slot}
         type="button"
+        aria-label={item ? `${label}: ${item.name}` : label}
         className={`m2-sk-slot ${isSelected ? 'selected' : ''} ${isLocked ? 'locked' : ''} ${item ? 'filled' : ''}`}
         style={
           !isLocked && rar
@@ -258,7 +225,7 @@ export const SkillEquipmentPopup: React.FC<SkillEquipmentPopupProps> = ({ skill 
           isLocked
             ? 'Utility Slot 2 (Locked)'
             : !item
-              ? `${meta.label} Slot`
+              ? `${label} Slot`
               : undefined
         }
         data-tooltip-sub={
@@ -298,7 +265,7 @@ export const SkillEquipmentPopup: React.FC<SkillEquipmentPopupProps> = ({ skill 
             )}
           </>
         ) : (
-          renderEmptySlotIcon(slot)
+          <EquipmentSlotIcon slot={slot} color="rgba(148, 163, 184, 0.54)" />
         )}
       </button>
     );
@@ -405,7 +372,7 @@ export const SkillEquipmentPopup: React.FC<SkillEquipmentPopupProps> = ({ skill 
               <div className="m2-sk-picker">
                 <div className="meta-row" style={{ marginBottom: 5 }}>
                   <strong style={{ fontSize: 11.5, color: 'var(--gold)' }}>
-                    {selectedSlotMeta.label}
+                    {slotLabel(selectedSlot)}
                   </strong>
                   <button
                     type="button"
@@ -454,15 +421,22 @@ export const SkillEquipmentPopup: React.FC<SkillEquipmentPopupProps> = ({ skill 
                 <div className="m2-sk-picker-list">
                   {matchingItems.length === 0 ? (
                     <div style={{ fontSize: 10.5, color: 'var(--text-muted)', padding: '6px 2px', lineHeight: 1.35 }}>
-                      No matching {selectedSlotMeta.label.toLowerCase()} in Spatial Ring.
-                      {selectedSlot === 'consumable'
-                        ? ' Brew Focusing Spirit Incense or Oils in Alchemy!'
-                        : ' Craft Skill Attire in Artifact Forging or claim drops from Combat & Skills.'}
+                      No matching {slotLabel(selectedSlot).toLowerCase()} in Spatial Ring.
+                      {soulSlots[selectedSlot]
+                        ? ' Craft Soul Gear in Artifact Forging.'
+                        : selectedSlot === 'consumable'
+                          ? ' Brew Focusing Spirit Incense or Oils in Alchemy!'
+                          : ' Craft Skill Attire in Artifact Forging or claim drops from Combat & Skills.'}
                     </div>
                   ) : (
                     matchingItems.map(({ item, qty }) => {
                       const rar = RARITY_META[item.rarity];
                       const isEquippedHere = loadout[selectedSlot] === item.id;
+                      const soulGear = SOUL_GEAR_BY_ID[item.id];
+                      const requirement = soulGear && !isWorldRealmUnlocked(state.worldRealm, item.worldRealm)
+                        ? WORLD_REALMS[item.worldRealm].name
+                        : soulGear && getSkillLevel(state, 'soulCultivation') < soulGear.level
+                          ? `Lv ${soulGear.level}` : null;
                       return (
                         <div
                           key={item.id}
@@ -485,6 +459,7 @@ export const SkillEquipmentPopup: React.FC<SkillEquipmentPopupProps> = ({ skill 
                                 {item.name} ×{formatNumber(qty)}
                               </div>
                               <div style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>
+                                {soulGear && item.description}
                                 {item.stats?.skillSpeedBonus ? `-${item.stats.skillSpeedBonus}% Time ` : ''}
                                 {item.stats?.doubleYieldBonus ? `+${item.stats.doubleYieldBonus}% Dbl ` : ''}
                                 {item.stats?.preservationBonus ? `+${item.stats.preservationBonus}% Pres ` : ''}
@@ -497,10 +472,10 @@ export const SkillEquipmentPopup: React.FC<SkillEquipmentPopupProps> = ({ skill 
                             type="button"
                             className={`btn btn-xs ${isEquippedHere ? '' : 'btn-jade'}`}
                             style={{ padding: '2px 7px', fontSize: 10 }}
-                            disabled={isEquippedHere}
+                            disabled={isEquippedHere || !!requirement}
                             onClick={() => onEquipSkillItem(skill, item.id, selectedSlot)}
                           >
-                            {isEquippedHere ? 'On' : 'Equip'}
+                            {isEquippedHere ? 'On' : requirement ?? 'Equip'}
                           </button>
                         </div>
                       );

@@ -19,7 +19,7 @@ import { CONSTELLATIONS } from '../data/divination';
 import { BLANK_ARRAY_PLATE_ID, getItem, ITEMS } from '../data/items';
 import {
   getAllCombatMasteryBonuses,
-  getMasteryGuildSummary,
+  getMasteryBonuses,
 } from '../data/masteryGuild';
 import { getPathStage, WORLD_REALMS } from '../data/realms';
 import { getSoulForgingGlobalBonuses, getTotalSoulForgingLevel } from '../data/soulForging';
@@ -39,6 +39,7 @@ import {
 } from '../data/skillGear';
 import {
   FISHING_ACTIONS,
+  getPathTrainingAction,
   HERBALISM_ACTIONS,
   MINING_ACTIONS,
   PATH_SKILL_BY_PATH,
@@ -54,11 +55,15 @@ import {
   EquipmentSlot,
   GameState,
   ItemDef,
+  ItemEquipSlot,
   ItemRequirements,
   ItemStats,
   RealmStageDef,
   RecipeDef,
   SkillId,
+  SkillItemSlotType,
+  SkillLoadoutGear,
+  SkillLoadoutSlot,
   NonCombatSkillId,
   WeaponStyle,
   WorldRealmId,
@@ -73,14 +78,41 @@ export function getActiveLoadout(state: GameState): CharacterLoadout {
   return state.loadouts[state.activeLoadoutIndex] ?? state.loadouts[0];
 }
 
+export function getCombatEquipSlot(
+  slot: ItemEquipSlot,
+  gear: CharacterLoadout['equipped'],
+  unlocked: number,
+  preferred?: EquipmentSlot
+): EquipmentSlot {
+  if (slot !== 'utility') return slot;
+  const slots: EquipmentSlot[] = ['utility1'];
+  if (unlocked >= 2) slots.push('utility2');
+  if (unlocked >= 3) slots.push('utility3');
+  if (preferred && slots.includes(preferred)) return preferred;
+  return slots.find((key) => !gear[key]) ?? 'utility1';
+}
+
+export function getSkillEquipSlot(
+  slot: SkillItemSlotType,
+  gear: SkillLoadoutGear,
+  unlocked: number,
+  preferred?: SkillLoadoutSlot
+): SkillLoadoutSlot {
+  if (slot !== 'utility') return slot;
+  if (unlocked < 2 || preferred === 'utility1') return 'utility1';
+  return preferred === 'utility2' || (gear.utility1 && !gear.utility2) ? 'utility2' : 'utility1';
+}
+
+const QI_ACTION_COUNT = PATH_TRAINING_ACTIONS.filter((a) => a.skill === 'qiCultivation').length;
+
 export function getSkillActionCount(skill: NonCombatSkillId): number {
   switch (skill) {
     case 'qiCultivation':
-      return PATH_TRAINING_ACTIONS.filter((a) => a.skill === 'qiCultivation').length;
+      return QI_ACTION_COUNT;
     case 'bodyCultivation':
       return BODY_TRAINING_METHODS.length;
     case 'soulCultivation':
-      return 3;
+      return 2;
     case 'herbalism':
       return HERBALISM_ACTIONS.length;
     case 'fishing':
@@ -522,7 +554,10 @@ export function getEffectiveActiveFormations(state: GameState): string[] {
   return valid;
 }
 
-export function getActiveArrayAuraBonuses(state: GameState): ActiveArrayAuraBonuses {
+export function getActiveArrayAuraBonuses(
+  state: GameState,
+  formations = getEffectiveActiveFormations(state)
+): ActiveArrayAuraBonuses {
   const sum: ActiveArrayAuraBonuses = {
     attackPct: 0,
     strengthPct: 0,
@@ -535,7 +570,7 @@ export function getActiveArrayAuraBonuses(state: GameState): ActiveArrayAuraBonu
     combatXpPct: 0,
     stoneDrainPerAttack: 0,
   };
-  for (const id of getEffectiveActiveFormations(state)) {
+  for (const id of formations) {
     const aura = getCombatArrayAura(id);
     if (!aura) continue;
     sum.attackPct += aura.bonuses.attackPct ?? 0;
@@ -719,11 +754,9 @@ export function getSkillEquipmentStats(
   return sum;
 }
 
-export function getAllThreePathBonuses(state: GameState) {
+function getCultivationAndBodyBonuses(state: GameState) {
   const cult = getPathStage('cultivation', state.paths.cultivation.stageIndex).bonuses;
   const body = getPathStage('body', state.paths.body.stageIndex).bonuses;
-  const soulBonuses = getSoulForgingGlobalBonuses(state);
-  const soulGuild = getMasteryGuildSummary(state, 'soulCultivation').bonuses;
 
   return {
     maxHp: cult.maxHp + body.maxHp,
@@ -733,13 +766,10 @@ export function getAllThreePathBonuses(state: GameState) {
     maxQi: cult.maxQi ?? 0,
     qiRegen: cult.qiRegen ?? 0,
     qiMightPct: cult.qiMightPct ?? 0,
-    accuracyMultPct: soulBonuses.accuracyMultPct,
-    mentalResistance: soulBonuses.mentalResistance + (soulGuild.mentalResistance ?? 0),
     attack: cult.attack + body.attack,
     strength: cult.strength + body.strength,
     defense: body.armor ?? (cult.defense + body.defense),
     damageReduction: body.damageReduction ?? 0,
-    critChance: soulBonuses.critChance,
     breakthroughBonus: 0,
     doubleLootPct: 0,
     skillSpeedPct: Math.round(cult.skillSpeedPct * 0.28 + body.skillSpeedPct * 0.16),
@@ -747,8 +777,19 @@ export function getAllThreePathBonuses(state: GameState) {
   };
 }
 
+export function getAllThreePathBonuses(state: GameState) {
+  const soulBonuses = getSoulForgingGlobalBonuses(state);
+  const soulGuild = getMasteryBonuses(state, 'soulCultivation');
+  return {
+    ...getCultivationAndBodyBonuses(state),
+    accuracyMultPct: soulBonuses.accuracyMultPct,
+    mentalResistance: soulBonuses.mentalResistance + (soulGuild.mentalResistance ?? 0),
+    critChance: soulBonuses.critChance,
+  };
+}
+
 export function getMaxInventorySlots(state: GameState): number {
-  const pathBonuses = getAllThreePathBonuses(state);
+  const pathBonuses = getCultivationAndBodyBonuses(state);
   const worldBonus = WORLD_REALMS[state.worldRealm].ascensionBonus;
   const shop = getShopBonuses(state);
   return (
@@ -794,13 +835,13 @@ export function getActionModifiers(
   actionId: string,
   baseIntervalMs: number
 ): ActionModifiers {
-  const pathBonuses = getAllThreePathBonuses(state);
+  const pathBonuses = getCultivationAndBodyBonuses(state);
   const worldBonus = WORLD_REALMS[state.worldRealm].ascensionBonus;
   const shop = getShopBonuses(state);
   const gear = getEquipmentStats(state);
   const skillGear = getSkillEquipmentStats(state, skill);
   const div = getDivinationBonuses(state);
-  const guildBonuses = getMasteryGuildSummary(state, skill).bonuses;
+  const guildBonuses = getMasteryBonuses(state, skill);
   const masteryLevel = getActionMasteryLevel(state, skill, actionId);
   const poolPct = getMasteryPoolPct(state, skill);
 
@@ -888,6 +929,19 @@ export function isQiManualUnlocked(state: GameState, manualId: string): boolean 
   return Boolean(state.unlockedQiManuals?.includes(manualId));
 }
 
+export function getQiTrainingPreview(state: GameState, actionId: string) {
+  const action = getPathTrainingAction(actionId);
+  const mods = action
+    ? getActionModifiers(state, 'qiCultivation', action.id, action.baseIntervalMs)
+    : null;
+  return {
+    action,
+    mods,
+    qiGain: action && mods ? Math.round(action.baseEssence * mods.meditationQiMultiplier) : 0,
+    xpGain: action && mods ? Math.round(action.xp * mods.xpMultiplier) : 0,
+  };
+}
+
 export function getEquippedQiManual(state: GameState): ItemDef | null {
   const id = state.equippedQiManualId ?? STARTER_QI_MANUAL_ID;
   const item = id ? ITEMS[id] : null;
@@ -918,13 +972,13 @@ export function getBodyRefiningModifiers(
   const manualMeta = equippedManual?.bodyManual ?? null;
   const hasManualSynergy = Boolean(manualMeta && manualMeta.pairedMethodId === method.id);
 
-  const pathBonuses = getAllThreePathBonuses(state);
+  const pathBonuses = getCultivationAndBodyBonuses(state);
   const worldBonus = WORLD_REALMS[state.worldRealm].ascensionBonus;
   const shop = getShopBonuses(state);
   const gear = getEquipmentStats(state);
   const skillGear = getSkillEquipmentStats(state, 'bodyCultivation');
   const div = getDivinationBonuses(state);
-  const guildBonuses = getMasteryGuildSummary(state, 'bodyCultivation').bonuses;
+  const guildBonuses = getMasteryBonuses(state, 'bodyCultivation');
 
   const speedPct =
     pathBonuses.skillSpeedPct +
@@ -1081,7 +1135,8 @@ export function getPlayerCombatStats(state: GameState): PlayerCombatStats {
   const gear = getEquipmentStats(state);
   const shop = getShopBonuses(state);
   const div = getDivinationBonuses(state);
-  const aura = getActiveArrayAuraBonuses(state);
+  const effectiveActiveFormations = getEffectiveActiveFormations(state);
+  const aura = getActiveArrayAuraBonuses(state, effectiveActiveFormations);
   const loadout = getActiveLoadout(state);
 
   const weaponStyle = getActiveWeaponStyle(state);
@@ -1257,7 +1312,7 @@ export function getPlayerCombatStats(state: GameState): PlayerCombatStats {
   );
 
   const arrayToolInfo = getEquippedArrayToolInfo(state);
-  const effectiveActiveFormations = getEffectiveActiveFormations(state);
+  const companionScale = getCompanionCombatScaling(state);
   const auraCostReductionPct = Math.min(75, combatGuild.auraCostReductionPct ?? 0);
   const formationPreservationPct = Math.min(
     75,
@@ -1321,8 +1376,8 @@ export function getPlayerCombatStats(state: GameState): PlayerCombatStats {
     puppetBonusDamage: Math.round(
       gear.puppetBonusDamage * (1 + (combatGuild.puppetDamagePct ?? 0) / 100)
     ),
-    companionLevel: getCompanionCombatScaling(state).level,
-    companionPowerBonusPct: getCompanionCombatScaling(state).bonusPct,
+    companionLevel: companionScale.level,
+    companionPowerBonusPct: companionScale.bonusPct,
     combatLevel,
     autoEatThresholdPct: shop.autoEatThresholdPct,
     combatLootPct:
@@ -1400,7 +1455,7 @@ export function getBreakthroughBreakdown(
   const soulPathBonus = soulBonuses.breakthroughBonus ?? 0;
   const skillGearBonus = pathGear.breakthroughBonusPct;
   const divinationBonus = div.breakthroughPct;
-  const poolBonus = getMasteryGuildSummary(state, pathSkillId).bonuses.breakthroughPct ?? 0;
+  const poolBonus = getMasteryBonuses(state, pathSkillId).breakthroughPct ?? 0;
   const insightBonus = pathState.insightBonus;
 
   // Resolve active prep items from unlocked generic slots (at most 1 per prep type)

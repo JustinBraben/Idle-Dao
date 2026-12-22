@@ -1,41 +1,37 @@
-import React, { useState } from 'react';
-import { createPortal } from 'react-dom';
+import React from 'react';
 import {
-  BookOpen,
-  Check,
   Clock,
   Lock,
   Play,
   Sparkles,
   Square,
-  X,
 } from 'lucide-react';
-import { ITEMS, RARITY_META } from '../data/items';
+import { ITEMS } from '../data/items';
 import {
-  QI_MANUAL_IDS,
   QI_MEDITATION_THEME_META,
   STARTER_QI_MANUAL_ID,
 } from '../data/qiCultivation';
-import { getPathStage, isWorldRealmUnlocked, WORLD_REALMS } from '../data/realms';
-import { getPathTrainingAction } from '../data/skills';
+import { getPathStage, isWorldRealmUnlocked } from '../data/realms';
 import {
-  getActionModifiers,
   getEquippedQiManual,
+  getQiTrainingPreview,
   getSkillLevel,
-  isQiManualUnlocked,
 } from '../engine/modifiers';
 import { formatNumber, formatSecondsDecimal } from '../engine/xp';
 import { useGame } from '../state/GameContext';
 import { QiMeditationTheme } from '../types/game';
-import { ItemGlyph } from './Icons';
+import { CreationCosmos, OrbitingWorlds } from './CreationCosmos';
+import { ManualPicker } from './ManualPicker';
+import { MindAura, MindFocus } from './MindEffects';
 
+// Each tier adds a mirrored pair. Keep the first two pairs clear of the silhouette.
 const MOTE_CONFIGS = [
   { left: '18%', bottom: '20%', size: 5, delay: 0.0, dur: 3.1, alt: false },
-  { left: '28%', bottom: '16%', size: 6, delay: 0.45, dur: 2.8, alt: true },
-  { left: '41%', bottom: '14%', size: 5, delay: 0.9, dur: 3.3, alt: false },
-  { left: '59%', bottom: '14%', size: 5, delay: 1.35, dur: 2.9, alt: true },
-  { left: '72%', bottom: '16%', size: 6, delay: 1.8, dur: 2.8, alt: false },
-  { left: '82%', bottom: '20%', size: 5, delay: 2.2, dur: 3.2, alt: true },
+  { left: '82%', bottom: '20%', size: 5, delay: 0.45, dur: 3.2, alt: true },
+  { left: '28%', bottom: '16%', size: 6, delay: 0.9, dur: 2.8, alt: true },
+  { left: '72%', bottom: '16%', size: 6, delay: 1.35, dur: 2.8, alt: false },
+  { left: '41%', bottom: '14%', size: 5, delay: 1.8, dur: 3.3, alt: false },
+  { left: '59%', bottom: '14%', size: 5, delay: 2.2, dur: 2.9, alt: true },
   { left: '24%', bottom: '32%', size: 4, delay: 0.3, dur: 2.5, alt: true },
   { left: '76%', bottom: '32%', size: 4, delay: 0.75, dur: 2.6, alt: false },
   { left: '47%', bottom: '12%', size: 6, delay: 1.15, dur: 2.4, alt: true },
@@ -50,22 +46,119 @@ const MOTE_CONFIGS = [
   { left: '56%', bottom: '28%', size: 7, delay: 1.7, dur: 2.0, alt: false },
 ];
 
-const MeditatingSilhouetteStage: React.FC<{
-  theme: QiMeditationTheme;
+// The golden angle spreads consecutive particles around the chamber instead of forming spokes.
+const VOID_PARTICLES = Array.from({ length: 64 }, (_, i) => {
+  const angle = i * Math.PI * (3 - Math.sqrt(5));
+  return {
+    width: 1.5 + (i % 5) * 0.65,
+    transform: `rotate(0deg) translate(${48 * Math.cos(angle)}cqw, ${172 * Math.sin(angle)}px) scale(1)`,
+    animationDelay: `${-i * 0.73}s`,
+    animationDuration: `${2.5 + (i % 7) * 0.24}s`,
+  };
+});
+
+function VoidVortex({ isTraining }: { isTraining: boolean }) {
+  return (
+    <div className="m2-qi-void">
+      {isTraining && VOID_PARTICLES.map((style, i) => (
+        <span key={i} className="m2-qi-infall" style={style} />
+      ))}
+      <div className="m2-qi-horizon" />
+      <svg className="m2-qi-disk" viewBox="0 0 600 100" preserveAspectRatio="none" fill="none">
+        {[0, 1, 2, 3, 4, 5].map((i) => (
+          <g key={i} stroke={['#6366f1', '#a78bfa', '#f5eaff'][i % 3]}>
+            <ellipse cx="300" cy="50" rx={284 - i * 18} ry={42 - i * 5} opacity=".42" />
+            <ellipse cx="300" cy="50" rx={284 - i * 18} ry={42 - i * 5} pathLength="100"
+              strokeDasharray="18 4 2 10 5 9 22 30" strokeWidth={i % 2 ? 2.5 : 1.5}
+              style={{ animationDuration: `${4.5 - i * 0.5}s`, animationDelay: `${-i * 0.7}s` }} />
+          </g>
+        ))}
+      </svg>
+    </div>
+  );
+}
+
+// Each mirrored pair has a main discharge and a fork starting at one of its bends.
+const THUNDER_PATHS = [
+  {
+    bolt: 'M85 40 L46 101 L68 94 L24 163 L52 151 L39 178 L93 228 L83 207 L161 266',
+    fork: 'M24 163 L31 201 L22 192 L48 248',
+  },
+  {
+    bolt: 'M164 18 L134 66 L142 58 L102 131 L130 116 L111 165 L174 214',
+    fork: 'M102 131 L65 157 L74 156 L33 218',
+  },
+  {
+    bolt: 'M28 84 L81 134 L63 130 L109 187 L86 176 L132 255 L124 230 L183 310',
+    fork: 'M109 187 L146 198 L139 186 L180 229',
+  },
+  {
+    bolt: 'M218 36 L186 86 L194 83 L133 166 L160 153 L120 239 L143 227 L101 294',
+    fork: 'M133 166 L71 188 L84 171 L31 190',
+  },
+];
+
+function HeavenlyThunder() {
+  return (
+    <svg className="m2-qi-storm" viewBox="0 0 600 340" preserveAspectRatio="none"
+      fill="none" strokeLinecap="round" strokeLinejoin="round">
+      {THUNDER_PATHS.flatMap(({ bolt, fork }, i) => [0, 1].map((side) => (
+        <g key={`${i}-${side}`} transform={side ? 'translate(600 0) scale(-1 1)' : undefined}
+          style={{ animationDelay: `${-(i * 2 + side) * 0.37}s` }}>
+          <path d={bolt} pathLength="100" stroke={i % 2 ? '#e0faff' : '#7dd3fc'} strokeWidth={i % 2 ? 2.2 : 3} />
+          <path d={fork} pathLength="100" stroke="#7dd3fc" strokeWidth="1.25" />
+        </g>
+      )))}
+      <g style={{ animationDelay: '-2.96s' }}>
+        <path d="M407 42 L346 62 L357 40 L256 78 L267 56 L171 106 L190 85 L86 159"
+          pathLength="100" stroke="#e0faff" strokeWidth="3" />
+        <path d="M256 78 L217 114 L221 99 L161 160" pathLength="100" stroke="#7dd3fc" strokeWidth="1.5" />
+      </g>
+    </svg>
+  );
+}
+
+function ImperialSun() {
+  return (
+    <>
+      <div className="m2-qi-sunburst" />
+      <svg className="m2-qi-prominences" viewBox="-170 -170 340 340" fill="none">
+        <g>
+          {Array.from({ length: 12 }, (_, i) => (
+            <g key={i} transform={`rotate(${i * 30})`}>
+              <path d={i % 2
+                ? 'M-37 -105 C-61 -161 24 -178 9 -128 Q3 -111 27 -107'
+                : 'M-24 -105 Q-47 -130 -32 -147 Q-16 -122 18 -137 Q44 -144 33 -99'}
+                stroke={i % 2 ? '#ffb530' : '#ff782b'} strokeWidth={i % 2 ? 2 : 3}
+                style={{ animationDelay: `${-i * 0.65}s` }} />
+            </g>
+          ))}
+        </g>
+      </svg>
+      <div className="m2-qi-sun-corona" />
+    </>
+  );
+}
+
+export const MeditatingSilhouetteStage: React.FC<{
+  theme: QiMeditationTheme | 'mind';
   tier: number;
   isTraining: boolean;
   manualName: string;
   accentColor: string;
-}> = ({ theme, tier, isTraining, manualName, accentColor }) => {
-  const themeMeta = QI_MEDITATION_THEME_META[theme];
+}> = React.memo(function MeditatingSilhouetteStage({ theme, tier, isTraining, manualName, accentColor }) {
+  const id = React.useId();
+  const themeMeta = theme === 'mind'
+    ? { primary: accentColor, secondary: '#f1f5ff', glow: `${accentColor}42`, label: 'Mind & Soul' }
+    : QI_MEDITATION_THEME_META[theme];
+  const mind = theme === 'mind' && isTraining;
   const clampedTier = Math.max(1, Math.min(8, tier));
   const moteCount = Math.min(MOTE_CONFIGS.length, 2 + clampedTier * 2); // T1=4 .. T8=18
-  const haloScale = 0.78 + clampedTier * 0.1; // T1=0.88 .. T8=1.58
-  const floatPx = 2 + clampedTier * 1.1; // T1=3.1px .. T8=10.8px
+  const power = (clampedTier - 1) / 7;
+  const haloScale = 0.88 + power * 0.6;
+  const floatPx = 3.1 + power * 13;
   const auraFlameOpacity = Math.min(0.95, 0.22 + clampedTier * 0.1);
-  const showEnergyPillars = clampedTier >= 5;
-  const showShockwaves = clampedTier >= 3;
-  const showShoulderPlumes = clampedTier >= 4;
+  const creatingWorlds = theme === 'creation_dao' && isTraining;
 
   return (
     <div
@@ -76,6 +169,7 @@ const MeditatingSilhouetteStage: React.FC<{
           '--qi-secondary': themeMeta.secondary,
           '--qi-glow': themeMeta.glow,
           '--qi-halo-scale': haloScale,
+          '--qi-power': power,
           '--qi-float-px': `-${floatPx.toFixed(1)}px`,
           '--qi-flame-opacity': auraFlameOpacity,
         } as React.CSSProperties
@@ -83,30 +177,7 @@ const MeditatingSilhouetteStage: React.FC<{
     >
       {/* Technique-Specific Animated Backdrop Layers */}
       <div className="m2-qi-stage-bg" aria-hidden="true">
-        <div className="m2-qi-ambient-halo" />
-
-        {showEnergyPillars && (
-          <>
-            <div className="m2-qi-pillar pillar-left" />
-            <div className="m2-qi-pillar pillar-center" />
-            <div className="m2-qi-pillar pillar-right" />
-          </>
-        )}
-
-        {showShockwaves && (
-          <>
-            <div className="m2-qi-shockwave sw-1" />
-            {clampedTier >= 6 && <div className="m2-qi-shockwave sw-2" />}
-          </>
-        )}
-
-        {showShoulderPlumes && (
-          <>
-            <div className="m2-qi-aura-plume plume-left" />
-            <div className="m2-qi-aura-plume plume-right" />
-            {clampedTier >= 6 && <div className="m2-qi-aura-plume plume-crown" />}
-          </>
-        )}
+        {(clampedTier <= 3 || theme === 'star_sea') && <div className="m2-qi-ambient-halo" />}
 
         {theme === 'azure_mist' && (
           <>
@@ -125,9 +196,18 @@ const MeditatingSilhouetteStage: React.FC<{
           </div>
         )}
 
+        {theme === 'golden_lotus' && <div className="m2-qi-shockwave sw-1" />}
         {theme === 'golden_lotus' && (
           <svg className="m2-qi-lotus-svg" viewBox="0 0 280 280">
             <g transform="translate(140 140)">
+              {isTraining && (
+                <g className="m2-qi-lotus-echo" stroke="#fde68a" fill="#f59e0b" fillOpacity=".14">
+                  {Array.from({ length: 8 }, (_, i) => (
+                    <path key={i} transform={`rotate(${i * 45})`}
+                      d="M0 -38 Q46 -92 0 -132 Q-46 -92 0 -38 Z M0 -98 V-126" />
+                  ))}
+                </g>
+              )}
               {[0, 45, 90, 135, 180, 225, 270, 315].map((deg) => (
                 <path
                   key={deg}
@@ -151,81 +231,26 @@ const MeditatingSilhouetteStage: React.FC<{
           </svg>
         )}
 
-        {theme === 'void_vortex' && (
-          <>
-            <div className="m2-qi-vortex-ring outer" />
-            <div className="m2-qi-vortex-ring mid" />
-            <div className="m2-qi-vortex-ring inner" />
-          </>
-        )}
-
-        {theme === 'celestial_thunder' && (
-          <>
-            <div className="m2-qi-thunder-halo outer" />
-            <div className="m2-qi-thunder-halo inner" />
-            <svg className="m2-qi-lightning-svg" viewBox="0 0 420 340">
-              <polyline
-                className="m2-qi-bolt bolt-1"
-                points="66,34 108,94 88,104 134,182 114,196 144,252"
-                fill="none"
-                stroke="#7dd3fc"
-                strokeWidth="2.4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <polyline
-                className="m2-qi-bolt bolt-2"
-                points="354,38 312,98 332,108 286,184 306,198 276,254"
-                fill="none"
-                stroke="#38bdf8"
-                strokeWidth="2.4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <polyline
-                className="m2-qi-bolt bolt-3"
-                points="210,16 194,58 218,68 202,118"
-                fill="none"
-                stroke="#e0f2fe"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <polyline
-                className="m2-qi-bolt bolt-4"
-                points="126,24 156,70 140,80 168,132"
-                fill="none"
-                stroke="#bae6fd"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <polyline
-                className="m2-qi-bolt bolt-5"
-                points="294,24 264,70 280,80 252,132"
-                fill="none"
-                stroke="#bae6fd"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </>
-        )}
-
-        {theme === 'imperial_sun' && (
-          <>
-            <div className="m2-qi-sun-rays" />
-            <div className="m2-qi-sun-corona" />
-          </>
-        )}
+        {theme === 'void_vortex' && <VoidVortex isTraining={isTraining} />}
+        {theme === 'celestial_thunder' && isTraining && <HeavenlyThunder />}
+        {theme === 'imperial_sun' && <ImperialSun />}
 
         {theme === 'star_sea' && (
           <>
-            <div className="m2-qi-star-orbit orbit-1" />
-            <div className="m2-qi-star-orbit orbit-2" />
-            <div className="m2-qi-star-orbit orbit-3" />
-            <svg className="m2-qi-constellation-svg" viewBox="0 0 440 340">
+            <div className="m2-qi-pillar pillar-left" />
+            <div className="m2-qi-pillar pillar-center" />
+            <div className="m2-qi-pillar pillar-right" />
+            <div className="m2-qi-shockwave sw-1" />
+            <div className="m2-qi-shockwave sw-2" />
+            <div className="m2-qi-aura-plume plume-left" />
+            <div className="m2-qi-aura-plume plume-right" />
+            <div className="m2-qi-aura-plume plume-crown" />
+            {[1, 2, 3].map((orbit) => (
+              <div key={orbit} className={`m2-qi-star-orbit orbit-${orbit}`}>
+                {isTraining && <span className="m2-qi-comet" />}
+              </div>
+            ))}
+            <svg className="m2-qi-constellation-svg" viewBox="0 0 440 340" preserveAspectRatio="none">
               <g stroke="rgba(129, 140, 248, 0.45)" strokeWidth="1.2" fill="none">
                 <polyline points="46,74 106,44 158,92 128,154" />
                 <polyline points="282,58 344,38 392,98 338,148 376,208" />
@@ -245,60 +270,29 @@ const MeditatingSilhouetteStage: React.FC<{
                 [110, 192, 2.5],
                 [84, 274, 2.7],
               ].map(([cx, cy, r], idx) => (
-                <circle
-                  key={idx}
-                  className={`m2-qi-star-dot s-${(idx % 3) + 1}`}
-                  cx={cx}
-                  cy={cy}
-                  r={r}
-                  fill="#e0e7ff"
-                />
+                <g key={idx} className={`m2-qi-star-dot s-${(idx % 3) + 1}`}
+                  transform={`translate(${cx} ${cy})`} fill="#e0e7ff">
+                  {isTraining && <path d="M0 -14 L2 -2 L10 0 L2 2 L0 14 L-2 2 L-10 0 L-2 -2 Z" />}
+                  <circle r={r} />
+                </g>
               ))}
             </svg>
           </>
         )}
 
-        {theme === 'creation_dao' && (
-          <>
-            <div className="m2-qi-sun-rays creation" />
-            <div className="m2-qi-dao-wheel" />
-            <div className="m2-qi-vortex-ring outer" />
-            <div className="m2-qi-vortex-ring mid" />
-            <div className="m2-qi-vortex-ring inner" />
-            <svg className="m2-qi-lightning-svg" viewBox="0 0 420 340">
-              <polyline
-                className="m2-qi-bolt bolt-1"
-                points="68,36 112,96 92,108 136,182"
-                fill="none"
-                stroke="#f9a8d4"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <polyline
-                className="m2-qi-bolt bolt-2"
-                points="352,36 308,96 328,108 284,182"
-                fill="none"
-                stroke="#fde68a"
-                strokeWidth="2.2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </>
-        )}
+        {theme === 'creation_dao' && <CreationCosmos isTraining={isTraining} />}
 
-        {MOTE_CONFIGS.slice(0, moteCount).map((m, i) => (
+        {theme !== 'void_vortex' && theme !== 'creation_dao' && MOTE_CONFIGS.slice(0, moteCount).map((m, i) => (
           <div
             key={i}
             className="m2-qi-mote"
             style={{
               left: m.left,
               bottom: m.bottom,
-              width: m.size + (clampedTier >= 6 ? 1 : 0),
-              height: m.size + (clampedTier >= 6 ? 1 : 0),
+              width: m.size + power * 3,
+              height: m.size + power * 3,
               background: m.alt ? themeMeta.secondary : themeMeta.primary,
-              animationDelay: `${m.delay}s`,
+              animationDelay: `${-m.delay}s`,
               animationDuration: `${Math.max(1.6, m.dur - clampedTier * 0.12)}s`,
             }}
           />
@@ -317,7 +311,7 @@ const MeditatingSilhouetteStage: React.FC<{
           }}
         >
           <Sparkles size={10} />
-          {isTraining ? `Meditating: ${manualName}` : 'Meditation Idle'}
+          <span>{isTraining ? `Meditating: ${manualName}` : 'Meditation Idle'}</span>
         </span>
         <span
           className="badge"
@@ -335,162 +329,166 @@ const MeditatingSilhouetteStage: React.FC<{
       {/* Meditating Cultivator Silhouette (Lotus Posture) */}
       <svg
         className="m2-qi-silhouette-svg"
-        viewBox="0 0 240 215"
+        viewBox="81 0 360 360"
+        role="img"
         aria-label="Meditating cultivator silhouette"
+        strokeLinecap="round"
+        strokeLinejoin="round"
       >
         <defs>
-          <radialGradient id="qiDantianGrad" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="#ffffff" stopOpacity="0.95" />
-            <stop offset="45%" stopColor={themeMeta.primary} stopOpacity="0.85" />
-            <stop offset="100%" stopColor={themeMeta.secondary} stopOpacity="0" />
+          <radialGradient id={`${id}-core`}>
+            <stop offset="0%" stopColor="#fff" />
+            <stop offset="20%" stopColor={themeMeta.secondary} stopOpacity="0.86" />
+            <stop offset="50%" stopColor={themeMeta.primary} stopOpacity="0.38" />
+            <stop offset="100%" stopColor={themeMeta.primary} stopOpacity="0" />
           </radialGradient>
-          <linearGradient id="qiBodyGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-            <stop offset="0%" stopColor="#1b2637" />
-            <stop offset="100%" stopColor="#0a1019" />
+          <linearGradient id={`${id}-robe`} x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stopColor="#192339" />
+            <stop offset="100%" stopColor="#060c17" />
           </linearGradient>
-          <linearGradient id="qiDaisGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-            <stop offset="0%" stopColor="rgba(148,163,184,0.04)" />
-            <stop offset="50%" stopColor={themeMeta.primary} stopOpacity="0.34" />
-            <stop offset="100%" stopColor="rgba(148,163,184,0.04)" />
+          <linearGradient id={`${id}-hair`} x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop stopColor="#121d30" />
+            <stop offset="100%" stopColor="#030913" />
           </linearGradient>
+          <linearGradient id={`${id}-meridian`} gradientUnits="userSpaceOnUse" x1="261" y1="112" x2="261" y2="188">
+            <stop stopColor="currentColor" stopOpacity="0" />
+            <stop offset="14%" stopColor="currentColor" />
+            <stop offset="84%" stopColor="currentColor" />
+            <stop offset="100%" stopColor="currentColor" stopOpacity="0" />
+          </linearGradient>
+          <radialGradient id={`${id}-dais`}>
+            <stop stopColor={themeMeta.primary} stopOpacity="0.48" />
+            <stop offset="100%" stopColor={themeMeta.primary} stopOpacity="0" />
+          </radialGradient>
         </defs>
 
-        {/* Stone Meditation Dais / Cushion Glow */}
-        <ellipse cx="120" cy="186" rx="82" ry="13" fill="url(#qiDaisGrad)" />
-        <ellipse
-          cx="120"
-          cy="185"
-          rx="68"
-          ry="8"
-          fill="#0b121c"
-          stroke={themeMeta.primary}
-          strokeOpacity={isTraining ? 0.55 : 0.22}
-          strokeWidth="1.2"
-        />
+        {!creatingWorlds && (
+          <g stroke={themeMeta.primary} fill="none">
+            <ellipse cx="261" cy="308" rx="170" ry="32" fill={`url(#${id}-dais)`} strokeOpacity="0.2" />
+            <ellipse cx="261" cy="308" rx="154" ry="25" strokeDasharray="14 9" strokeWidth="2" strokeOpacity="0.6" />
+            <ellipse cx="261" cy="308" rx="122" ry="17" fill="#060d16" strokeOpacity="0.8" />
+          </g>
+        )}
 
-        {/* Cultivator Body Group (Subtle Hover / Breathing Motion when Meditating) */}
-        <g className="m2-qi-cultivator-body">
-          {/* Daoist Hairpin */}
-          <line
-            x1="103"
-            y1="38"
-            x2="137"
-            y2="34"
-            stroke={themeMeta.secondary}
-            strokeOpacity={isTraining ? 0.85 : 0.45}
-            strokeWidth="2"
-            strokeLinecap="round"
-          />
-          {/* Topknot */}
-          <circle
-            cx="120"
-            cy="36"
-            r="7.5"
-            fill="url(#qiBodyGrad)"
-            stroke={themeMeta.primary}
-            strokeOpacity="0.45"
-            strokeWidth="1"
-          />
-          {/* Head */}
-          <ellipse
-            cx="120"
-            cy="57"
-            rx="14.5"
-            ry="16.5"
-            fill="url(#qiBodyGrad)"
-            stroke={themeMeta.primary}
-            strokeOpacity="0.5"
-            strokeWidth="1.1"
-          />
-          {/* Neck & Torso with Flowing Daoist Robes */}
-          <path
-            d="M113 72 L127 72 L134 80 C150 86, 160 104, 162 126 C164 138, 174 148, 177 159 C179 169, 168 179, 152 181 L88 181 C72 179, 61 169, 63 159 C66 148, 76 138, 78 126 C80 104, 90 86, 106 80 Z"
-            fill="url(#qiBodyGrad)"
-            stroke={themeMeta.primary}
-            strokeOpacity={isTraining ? 0.65 : 0.3}
-            strokeWidth="1.35"
-          />
-          {/* Robe Lapel Collar Lines */}
-          <path
-            d="M107 80 L120 108 L133 80"
-            fill="none"
-            stroke={themeMeta.primary}
-            strokeOpacity={isTraining ? 0.55 : 0.22}
-            strokeWidth="1.2"
-          />
-          {/* Wide Sleeves & Clasped Meditation Hands over Dantian */}
-          <path
-            d="M91 102 C 84 122, 86 139, 104 146 C 112 149, 128 149, 136 146 C 154 139, 156 122, 149 102"
-            fill="none"
-            stroke={themeMeta.primary}
-            strokeOpacity={isTraining ? 0.5 : 0.2}
-            strokeWidth="1.3"
-            strokeLinecap="round"
-          />
-          {/* Crossed Lotus Legs Fold */}
-          <path
-            d="M68 164 C 84 152, 104 156, 120 166 C 136 156, 156 152, 172 164"
-            fill="none"
-            stroke={themeMeta.primary}
-            strokeOpacity={isTraining ? 0.48 : 0.2}
-            strokeWidth="1.3"
-            strokeLinecap="round"
-          />
-          {/* Meridian Spine Line (Subtle Qi Channel when Meditating) */}
-          <line
-            className="m2-qi-meridian-line"
-            x1="120"
-            y1="74"
-            x2="120"
-            y2="136"
-            stroke={themeMeta.primary}
-            strokeWidth="1.6"
-            strokeDasharray="3 4"
-          />
-          {/* Glowing Dantian Core */}
-          <circle
-            className="m2-qi-dantian-glow"
-            cx="120"
-            cy="134"
-            r={isTraining ? 18 + clampedTier * 1.6 : 12}
-            fill="url(#qiDantianGrad)"
-          />
-          <circle
-            className="m2-qi-dantian-core"
-            cx="120"
-            cy="134"
-            r={isTraining ? 4.4 + clampedTier * 0.35 : 3.2}
-            fill="#ffffff"
-            fillOpacity={isTraining ? 0.95 : 0.45}
-          />
+        {mind && <MindAura tier={tier} id={id} />}
+        <g className="m2-qi-cultivator-body" opacity={mind && tier === 6 ? 0.56 : 1}>
+        <g id={`${id}-figure`} fill={`url(#${id}-robe)`} stroke="currentColor" strokeWidth="1.25">
+          {/* The locks pivot behind the temples, independently of the floating body. */}
+          <g fill={`url(#${id}-hair)`} strokeOpacity="0.68">
+            <path d="M237 72 Q237 104 223 131 L299 131 Q285 104 285 72 Z" stroke="none" />
+            <g className="m2-qi-hair left">
+              <path d="M244 63 C195 137 161 88 113 119 L100 140 C147 95 196 142 244 72 Z" />
+              <path d="M244 69 C208 139 157 108 127 171 C159 133 196 158 240 112 Z" />
+              <path d="M239 93 C223 139 157 138 171 191 Q178 159 212 152 L239 114" />
+            </g>
+            <g className="m2-qi-hair right">
+              <path d="M279 61 C315 131 359 92 389 132 C358 101 315 133 279 74 Z" />
+              <path d="M280 73 C312 141 367 107 391 174 C362 133 325 159 282 112 Z" />
+              <path d="M283 93 C299 139 369 138 355 193 Q344 163 310 151 L283 114" />
+            </g>
+          </g>
+
+          {/* Robe, overlapping lapels and folded legs */}
+          <path d="M224 219 Q214 232 198 236 L187 270 H335 L324 236 Q308 232 298 219 Z" />
+          <path d="M204 236 Q227 244 243 220 M318 236 Q295 244 279 220 M205 242 Q228 251 244 226 M317 242 Q294 251 278 226" fill="none" strokeOpacity="0.52" />
+          <path d="M251 269 C205 248 137 227 133 265 C130 291 173 310 198 304 L310 286 Q323 273 298 271 L267 276 Z" />
+          <path d="M265 276 C316 253 377 230 388 258 C403 296 342 315 305 306 L261 296 L208 308 C183 313 192 288 213 289 Q227 289 234 281 Z" />
+          <path d="M163 258 Q186 250 214 257 M162 281 Q181 294 211 287 M360 258 Q334 250 310 257 M350 282 Q329 295 274 274" fill="none" strokeOpacity="0.45" />
+          <path d="M225 200 Q222 198 222 192 Q216 158 202 129 L242 116 L250 102 H272 L280 116 L320 129 Q306 158 300 192 Q300 198 297 200 V206 H225 Z" />
+          <path d="M249 91 L247 112 L261 143 L275 112 L273 91 Z" fill="#070e19" />
+          <path d="M242 117 L247 111 Q253 130 264 145 L257 155 Q248 142 242 117 Z" />
+          <path d="M275 111 L282 117 Q272 155 239 192 L235 174 Q262 145 275 111 Z" />
+          <path d="M282 117 Q297 148 280 203 M239 192 L243 203" fill="none" strokeOpacity="0.6" />
+          <path d="M261 112 V188" className="m2-qi-meridian-line" stroke={`url(#${id}-meridian)`} strokeWidth="1.7" />
+
+          {/* A pin through the topknot, a dark face and two long sidelocks */}
+          <path d="M230 44 L233 42.5 Q235 39 238.5 42.5 H251 V45.5 H238.5 Q235 49 233 45.5 Z M271 43 L292 44 L271 45.5 Z" fill="#08131e" />
+          <path d="M251 42 C242 24 280 24 271 42 V49 H251 Z" fill={`url(#${id}-hair)`} />
+          <path d="M251 42 Q261 35 271 42 V49 H251 Z" fill="#08131e" />
+          <path d="M237 80 C233 35 289 35 285 80 L278 103 L269 95 H253 L244 103 Z" />
+          <path d="M261 67 C245 57 245 67 243 78 Q237 75 240 86 L244 91 Q247 104 258 110 Q261 112 264 110 Q275 104 278 91 L282 86 Q285 75 279 78 C277 67 277 57 261 67 Z" fill="#050b14" />
+          {['left', 'right'].map((side) => (
+            <g key={side} transform={side === 'right' ? 'translate(522 0) scale(-1 1)' : undefined}>
+              <path d="M238 75 C246 111 214 132 239 190 Q228 152 239 119 Q246 98 238 75 Z" fill="#07111f" strokeOpacity="0.78" />
+              {/* The forearm passes between the back of the cuff and the draped sleeve. */}
+              <path d="M157 216 Q165 240 209 256 L190 215 Z" fill="#040913" />
+              <g fill="#0a1320" strokeWidth="1.05">
+                <path
+                  fillRule="evenodd"
+                  d="M178 201 Q161 220 151 226 C146 229 140 226 133 228
+                     L122 232 Q118 233 120 236
+                     L118.5 240.5 Q118 241.5 118.5 243 L120 248 Q120.5 249 122 249 L126 249
+                     L118 254 C115 256 117 259 120 258 L125 255
+                     C121 258 124 261 127 259 L133 255
+                     C131 258 134 259 137 257 L146 250
+                     C153 247 155 243 160 239 L185 221 Z
+                     M132 235 Q128 237 123.5 237 L123 241.5 L124 245
+                     Q124.5 245.5 125.5 245 L131 242 Z"
+                />
+                <path
+                  d="M120 236 Q121 237 123.5 237
+                     M132 235 Q136 233 140 235 M126 249 Q131 246 135 242
+                     M125 255 Q132 251 138 246 M133 255 L142 248
+                     M149 231 Q147 236 142 239"
+                  fill="none"
+                />
+              </g>
+              <path d="M207 139 L185 185 Q179 186 179 195 L157 216 C179 214 178 244 209 256 Q213 241 211 222 L218 188 Q223 166 207 139 Z" />
+              <path d="M185 192 Q196 189 201 205 M205 169 Q207 197 214 207 M161 212 C182 210 183 240 209 251" fill="none" strokeOpacity="0.58" />
+              {isTraining && !creatingWorlds && (
+                <g stroke="none">
+                  <circle cx="135" cy="214" r={17 + power * 15} fill={`url(#${id}-core)`} />
+                  {clampedTier >= 4 && (
+                    <circle className="m2-qi-palm-ring" cx="135" cy="214" r={7 + power * 5}
+                      fill="none" stroke={themeMeta.secondary} strokeDasharray="8 4" />
+                  )}
+                  <circle cx="135" cy="214" r={3.5 + power * 2} fill="#fff" />
+                </g>
+              )}
+            </g>
+          ))}
+
+          {/* Sash and hanging silk ties */}
+          <path d="M245 214 Q242 256 229 272 L241 267 L250 269 L261 216 L272 269 L281 267 L293 272 Q280 256 277 214 Z" />
+          <path d="M253 214 L247 292 L261 304 L275 292 L269 214 Z" />
+          <path d="M258 222 L257 264 M264 222 L267 275 M248 223 L241 267 M274 223 L281 267" fill="none" strokeOpacity="0.48" />
+          <path d="M225 200 Q261 207 297 200 Q296 210 298 219 Q261 227 224 219 Q226 210 225 200 Z" />
+          <path d="M225 206 Q261 213 297 206 M225 213 Q261 221 297 213" fill="none" strokeOpacity="0.55" />
+          {isTraining ? (
+            <g stroke="none">
+              <circle
+                className="m2-qi-dantian-glow"
+                cx="261"
+                cy="188"
+                r={30 + power * 26}
+                fill={`url(#${id}-core)`}
+              />
+              <circle cx="261" cy="188" r={5.5 + clampedTier * 0.25} fill="#fff" />
+            </g>
+          ) : (
+            <circle cx="261" cy="188" r="5.5" fill="#090f1a" strokeOpacity="0.45" />
+          )}
+        </g>
+        {mind && <MindFocus tier={tier} id={id} />}
         </g>
       </svg>
+      {creatingWorlds && <OrbitingWorlds />}
     </div>
   );
-};
+});
 
 export const QiMeditationChamber: React.FC = () => {
-  const { state, onEquipQiManual, onStartPathTraining } = useGame();
-  const [manualModalOpen, setManualModalOpen] = useState(false);
+  const { state, onStartPathTraining } = useGame();
 
   const skillLevel = getSkillLevel(state, 'qiCultivation');
   const pathStage = state.paths.cultivation.stageIndex;
   const equippedManual = getEquippedQiManual(state) ?? ITEMS[STARTER_QI_MANUAL_ID];
   const manualMeta = equippedManual?.qiManual;
   const actionId = manualMeta?.actionId ?? 'med_azure_cloud';
-  const action = getPathTrainingAction(actionId);
-  const rar = equippedManual ? RARITY_META[equippedManual.rarity] : RARITY_META.mortal;
-
-  const ownedManualCount = QI_MANUAL_IDS.filter((id) => isQiManualUnlocked(state, id)).length;
+  const { action, mods, qiGain, xpGain } = getQiTrainingPreview(state, actionId);
 
   const isTraining =
     state.activeAction.type === 'qiCultivation' && state.activeAction.actionId === actionId;
-  const mods = action
-    ? getActionModifiers(state, 'qiCultivation', action.id, action.baseIntervalMs)
-    : null;
-
-  const qiGain = action && mods ? Math.round(action.baseEssence * mods.meditationQiMultiplier) : 0;
-  const xpGain = action && mods ? Math.round(action.xp * mods.xpMultiplier) : 0;
   const qiPerMin = mods ? Math.round((qiGain * 60_000) / mods.intervalMs) : 0;
   const progressPct =
     isTraining && state.activeAction.type === 'qiCultivation' && mods
@@ -507,101 +505,7 @@ export const QiMeditationChamber: React.FC = () => {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      {/* Slotted Qi Cultivation Manual Card */}
-      <div
-        className="panel"
-        style={{
-          padding: '12px 14px',
-          borderColor: manualMeta ? `${manualMeta.accentColor}55` : rar.border,
-          background:
-            'linear-gradient(135deg, rgba(45, 212, 191, 0.08) 0%, rgba(16, 22, 32, 0.96) 55%)',
-          display: 'flex',
-          flexWrap: 'wrap',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 12,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 240, flex: 1 }}>
-          <div
-            style={{
-              width: 46,
-              height: 46,
-              borderRadius: 10,
-              border: `1.5px solid ${rar.border}`,
-              background: rar.bg,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              position: 'relative',
-              flexShrink: 0,
-            }}
-          >
-            <ItemGlyph icon={equippedManual?.icon ?? 'scroll'} size={22} color={rar.color} />
-            {manualMeta && (
-              <span
-                className="mono"
-                style={{
-                  position: 'absolute',
-                  bottom: 2,
-                  right: 4,
-                  fontSize: 9.5,
-                  fontWeight: 800,
-                  color: '#fff',
-                  textShadow: '0 1px 2px #000',
-                }}
-              >
-                T{manualMeta.tier}
-              </span>
-            )}
-          </div>
-
-          <div style={{ minWidth: 0 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-              <span
-                style={{
-                  fontSize: 10,
-                  fontWeight: 700,
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.06em',
-                  color: 'var(--text-muted)',
-                }}
-              >
-                Slotted Qi Manual
-              </span>
-              <span className="mono" style={{ fontSize: 10, color: 'var(--text-muted)' }}>
-                {ownedManualCount}/{QI_MANUAL_IDS.length} Discovered
-              </span>
-              {action && (
-                <span
-                  className="badge"
-                  style={{
-                    fontSize: 9.5,
-                    color: WORLD_REALMS[action.worldRealm].color,
-                    borderColor: `${WORLD_REALMS[action.worldRealm].color}44`,
-                  }}
-                >
-                  {WORLD_REALMS[action.worldRealm].name}
-                </span>
-              )}
-            </div>
-            <div style={{ fontSize: 14.5, fontWeight: 700, color: rar.color, marginTop: 1 }}>
-              {equippedManual?.name ?? 'Azure Cloud Breathing'}
-            </div>
-            <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>
-              {action?.subtitle ?? equippedManual?.description}
-            </div>
-          </div>
-        </div>
-
-        <button
-          type="button"
-          className="btn btn-sm btn-gold"
-          onClick={() => setManualModalOpen(true)}
-        >
-          <BookOpen size={14} /> Change Manual
-        </button>
-      </div>
+      <ManualPicker skill="qiCultivation" manual={equippedManual} subtitle={action?.subtitle} />
 
       {/* Compact Centered Meditating Cultivator Sanctuary + Start/Stop Button */}
       <div
@@ -698,202 +602,6 @@ export const QiMeditationChamber: React.FC = () => {
         </div>
       </div>
 
-      {/* Qi Cultivation Manual Picker Modal (2-Column Grid — Zero Scrollbar) */}
-      {manualModalOpen &&
-        createPortal(
-          <div className="modal-backdrop" onClick={() => setManualModalOpen(false)}>
-            <div
-              className="m2-equip-picker m2-manual-picker"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="m2-equip-picker-header">
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <BookOpen size={17} color="#2dd4bf" />
-                  <h3 className="serif" style={{ margin: 0, fontSize: 16 }}>
-                    Qi Cultivation Manuals ({ownedManualCount}/{QI_MANUAL_IDS.length})
-                  </h3>
-                </div>
-                <button
-                  type="button"
-                  className="m2-equip-picker-close"
-                  onClick={() => setManualModalOpen(false)}
-                  aria-label="Close Qi Manual Picker"
-                >
-                  <X size={16} />
-                </button>
-              </div>
-
-              <div className="m2-manual-picker-grid">
-                {QI_MANUAL_IDS.map((manualId) => {
-                  const mItem = ITEMS[manualId];
-                  if (!mItem?.qiManual) return null;
-                  const meta = mItem.qiManual;
-                  const mAct = getPathTrainingAction(meta.actionId);
-                  const mRar = RARITY_META[mItem.rarity];
-                  const unlocked = isQiManualUnlocked(state, manualId);
-                  const isEquipped = equippedManual?.id === manualId;
-                  const planeOk = isWorldRealmUnlocked(state.worldRealm, mItem.worldRealm);
-                  const lvlOk = skillLevel >= meta.levelReq;
-                  const stageOk = pathStage >= meta.minPathStageIndex;
-                  const reqSt = getPathStage('cultivation', meta.minPathStageIndex);
-                  const canEquip = unlocked && planeOk && lvlOk && stageOk;
-                  const mMods = mAct
-                    ? getActionModifiers(state, 'qiCultivation', mAct.id, mAct.baseIntervalMs)
-                    : null;
-                  const mQi =
-                    mAct && mMods
-                      ? Math.round(mAct.baseEssence * mMods.meditationQiMultiplier)
-                      : 0;
-                  const mXp = mAct && mMods ? Math.round(mAct.xp * mMods.xpMultiplier) : 0;
-
-                  return (
-                    <div
-                      key={manualId}
-                      className="m2-manual-card"
-                      style={{
-                        borderColor: isEquipped
-                          ? meta.accentColor
-                          : unlocked
-                            ? mRar.border
-                            : 'var(--border-subtle)',
-                        background: isEquipped
-                          ? `${meta.accentColor}16`
-                          : unlocked
-                            ? 'var(--bg-card)'
-                            : 'rgba(12, 16, 24, 0.65)',
-                        opacity: unlocked ? 1 : 0.72,
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 9, flex: 1, minWidth: 0 }}>
-                        <div
-                          style={{
-                            width: 36,
-                            height: 36,
-                            borderRadius: 7,
-                            border: `1.5px solid ${unlocked ? mRar.border : 'var(--border-subtle)'}`,
-                            background: unlocked ? mRar.bg : 'var(--bg-inset)',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            position: 'relative',
-                            flexShrink: 0,
-                          }}
-                        >
-                          {unlocked ? (
-                            <ItemGlyph icon={mItem.icon} size={17} color={mRar.color} />
-                          ) : (
-                            <Lock size={14} color="var(--text-muted)" />
-                          )}
-                          <span
-                            className="mono"
-                            style={{
-                              position: 'absolute',
-                              bottom: 1,
-                              right: 3,
-                              fontSize: 8.5,
-                              fontWeight: 800,
-                              color: '#fff',
-                            }}
-                          >
-                            T{meta.tier}
-                          </span>
-                        </div>
-
-                        <div style={{ minWidth: 0, flex: 1 }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-                            <strong style={{ fontSize: 12.5, color: unlocked ? mRar.color : 'var(--text-secondary)' }}>
-                              {mItem.name}
-                            </strong>
-                            <span
-                              className="badge"
-                              style={{
-                                fontSize: 9,
-                                padding: '1px 5px',
-                                color: WORLD_REALMS[mItem.worldRealm].color,
-                                borderColor: `${WORLD_REALMS[mItem.worldRealm].color}44`,
-                              }}
-                            >
-                              {WORLD_REALMS[mItem.worldRealm].name.split(' ')[0]}
-                            </span>
-                            <span
-                              className="badge"
-                              style={{
-                                fontSize: 9,
-                                padding: '1px 5px',
-                                color: meta.accentColor,
-                                borderColor: `${meta.accentColor}44`,
-                              }}
-                            >
-                              {QI_MEDITATION_THEME_META[meta.animationTheme].label}
-                            </span>
-                          </div>
-
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
-                            <span className="badge jade" style={{ fontSize: 9.5, padding: '1px 5px' }}>
-                              +{formatNumber(mQi)} Qi
-                            </span>
-                            <span className="badge gold" style={{ fontSize: 9.5, padding: '1px 5px' }}>
-                              +{formatNumber(mXp)} XP
-                            </span>
-                            {mMods && (
-                              <span className="badge" style={{ fontSize: 9.5, padding: '1px 5px' }}>
-                                {formatSecondsDecimal(mMods.intervalMs)}
-                              </span>
-                            )}
-                          </div>
-
-                          <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 3 }}>
-                            {unlocked ? (
-                              <>
-                                Req: Qi Lv {meta.levelReq}
-                                {meta.minPathStageIndex > 0 ? ` • ${reqSt.fullTitle}` : ''}
-                              </>
-                            ) : (
-                              <>Source: {meta.sourceHint}</>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div style={{ flexShrink: 0 }}>
-                        {isEquipped ? (
-                          <span className="badge jade" style={{ padding: '4px 8px', fontSize: 10.5 }}>
-                            <Check size={11} /> Slotted
-                          </span>
-                        ) : canEquip ? (
-                          <button
-                            type="button"
-                            className="btn btn-xs btn-jade"
-                            onClick={() => {
-                              onEquipQiManual(manualId);
-                              setManualModalOpen(false);
-                            }}
-                          >
-                            Slot
-                          </button>
-                        ) : unlocked ? (
-                          <span className="badge crimson" style={{ fontSize: 9.5 }}>
-                            <Lock size={9} />{' '}
-                            {!planeOk
-                              ? WORLD_REALMS[mItem.worldRealm].name.split(' ')[0]
-                              : !lvlOk
-                                ? `Lv ${meta.levelReq}`
-                                : reqSt.fullTitle}
-                          </span>
-                        ) : (
-                          <span className="badge" style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>
-                            <Lock size={9} /> Locked
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          </div>,
-          document.body
-        )}
     </div>
   );
 };

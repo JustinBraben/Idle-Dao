@@ -5,6 +5,7 @@ import {
   SkillId,
   ViewId,
 } from '../types/game';
+import { SOUL_REALMS, SOUL_THRESHOLDS } from './soulForging';
 
 export interface ShopCategoryMeta {
   id: ShopCategoryId;
@@ -579,6 +580,30 @@ export const SHOP_UPGRADES: ShopUpgradeDef[] = [
   },
 
   // Soul Forging
+  {
+    id: 'shop_mind_pond', name: 'Tranquil Pond Sutra', category: 'soulCultivation', section: 'Mind Scriptures',
+    description: 'Starter Mind Scripture. Already granted to all new cultivators.',
+    effectSummary: '+15% recovery • +6% Projection success', cost: 0, maxPurchases: 1,
+    effect: { grantItem: { itemId: 'mind_pond', qty: 1 } },
+  },
+  ...SOUL_REALMS.flatMap((realm, i): ShopUpgradeDef[] => {
+    const grade = ['Mortal', 'Immortal', 'Divine'][i];
+    const common = {
+      category: 'soulCultivation' as const, maxPurchases: 1, requiresWorldRealm: realm,
+      requiresSkillLevel: { skill: 'soulCultivation' as const, level: [1, 51, 81][i] },
+      cost: [2500, 75000, 750000][i], effect: {},
+    };
+    return [
+      { ...common, id: `soul_resume_${realm}`, name: `Auto-Meditate & Resume • ${grade}`, section: 'Auto-Meditate & Resume',
+        requiresUpgradeId: i ? `soul_resume_${SOUL_REALMS[i - 1]}` : undefined,
+        description: 'Meditate through injury and resume the previous route or clone assignments at zero damage.',
+        effectSummary: `Covers ${grade} activities and below` },
+      { ...common, id: `soul_threshold_${realm}`, name: `Auto-Meditate Threshold • ${SOUL_THRESHOLDS[i]}%`, section: 'Auto-Meditate Threshold',
+        requiresUpgradeId: i ? `soul_threshold_${SOUL_REALMS[i - 1]}` : undefined,
+        description: 'Choose any unlocked threshold in Auto-Meditation. Large hits can still cause an injury. Resume requires the matching automation grade.',
+        effectSummary: `Unlock early meditation at ${SOUL_THRESHOLDS[i]} Soul Damage` },
+    ];
+  }),
   {
     id: 'shop_soul_bell_1',
     name: 'Quiet-Mind Lotus Bell',

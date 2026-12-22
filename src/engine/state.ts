@@ -36,7 +36,8 @@ import { getRecipe } from '../data/recipes';
 import { getUpgradeBatchCost, SHOP_UPGRADES } from '../data/shop';
 import { getGatheringAction, getPathTrainingAction, SKILLS } from '../data/skills';
 import { getQiSpell } from '../data/spells';
-import { createInitialSoulForgingState } from '../data/soulForging';
+import { advanceSoulPath, cappedSoulXp, createInitialSoulForgingState, SOUL_INJURY_MESSAGE } from '../data/soulForging';
+import { SOUL_GEAR_BY_ID } from '../data/soulGear';
 import { getSkillLoadout } from '../data/skillGear';
 import {
   createInitialSlaughterTasks,
@@ -71,12 +72,14 @@ import {
   getAllItemRequirements,
   getArrayToolSlots,
   getBreakthroughBreakdown,
+  getCombatEquipSlot,
   getEffectiveActiveFormations,
   getEffectiveEngravingInputs,
   getEquippedArrayToolInfo,
   getFormationUsesRemaining,
   getMaxInventorySlots,
   getPlayerCombatStats,
+  getSkillEquipSlot,
   getSkillLevel,
   getUsedInventorySlots,
   resolveTargetEngravingToolId,
@@ -404,6 +407,7 @@ export function startBodyTraining(
   state: GameState,
   methodId: string
 ): { state: GameState; error?: string } {
+  if (state.soulForging.injured) return { state, error: SOUL_INJURY_MESSAGE };
   const method = getBodyTrainingMethod(methodId);
   if (!method) return { state, error: 'Training method not found.' };
   if (!isWorldRealmUnlocked(state.worldRealm, method.worldRealm)) {
@@ -452,6 +456,7 @@ export function startBodyTraining(
 }
 
 export function startPathTraining(state: GameState, actionId: string): GameState {
+  if (state.soulForging.injured) return state;
   const bodyMethod = getBodyTrainingMethod(actionId);
   if (bodyMethod) {
     return startBodyTraining(state, bodyMethod.id).state;
@@ -477,17 +482,7 @@ export function startPathTraining(state: GameState, actionId: string): GameState
   if (state.activeAction.type === action.skill && state.activeAction.actionId === actionId) {
     return { ...state, activeAction: { type: 'idle' } };
   }
-  if (action.skill === 'soulCultivation') {
-    return {
-      ...state,
-      activeAction: {
-        type: 'soulCultivation',
-        subPath: 'willTempering',
-        actionId: 'soul_will_tempering',
-        elapsedMs: 0,
-      },
-    };
-  }
+  if (action.skill === 'soulCultivation') return state;
   return {
     ...state,
     equippedQiManualId:
@@ -501,6 +496,7 @@ export function startGathering(
   skill: GatheringSkillId,
   actionId: string
 ): GameState {
+  if (state.soulForging.injured) return state;
   const action = getGatheringAction(skill, actionId);
   if (!action) return state;
   if (!isWorldRealmUnlocked(state.worldRealm, action.worldRealm)) return state;
@@ -519,6 +515,7 @@ export function startRecipe(
   skill: ArtisanSkillId,
   recipeId: string
 ): { state: GameState; error?: string } {
+  if (state.soulForging.injured) return { state, error: SOUL_INJURY_MESSAGE };
   const recipe = getRecipe(recipeId);
   if (!recipe || recipe.skill !== skill) return { state };
   if (!isWorldRealmUnlocked(state.worldRealm, recipe.worldRealm)) {
@@ -653,6 +650,7 @@ export function swapOutArrayToolFormation(
 }
 
 export function startDivination(state: GameState, constellationId: string): GameState {
+  if (state.soulForging.injured) return state;
   const c = getConstellation(constellationId);
   if (!c) return state;
   if (!isWorldRealmUnlocked(state.worldRealm, c.worldRealm)) return state;
@@ -705,6 +703,7 @@ export function upgradeDivinationModifier(
 }
 
 export function startCombatWithMonster(state: GameState, monsterId: string): GameState {
+  if (state.soulForging.injured) return state;
   const monster = getMonster(monsterId);
   if (!monster) return state;
   if (state.deathReport) return state; // Must respawn from the death screen first
@@ -750,7 +749,7 @@ export function startCombatWithMonster(state: GameState, monsterId: string): Gam
 }
 
 export function stopActiveAction(state: GameState): GameState {
-  if (state.activeAction.type === 'idle') return state;
+  if (state.activeAction.type === 'idle' || state.soulForging.injured) return state;
   return { ...state, activeAction: { type: 'idle' } };
 }
 
@@ -1045,6 +1044,7 @@ export function fightSlaughterMasterTask(
   state: GameState,
   masterId: string
 ): { state: GameState; error?: string } {
+  if (state.soulForging.injured) return { state, error: SOUL_INJURY_MESSAGE };
   const master = getSlaughterMaster(masterId);
   if (!master) return { state, error: 'Slaughter Master not found.' };
   if (!isSlaughterMasterUnlocked(state, masterId)) {
@@ -1170,24 +1170,16 @@ export function equipSkillItem(
   if (item.skillGearSkill !== 'all' && item.skillGearSkill !== skill) {
     return { state, error: 'This equipment belongs to a different skill.' };
   }
-
-  const currentLoadout = getSkillLoadout(state, skill);
-  let targetSlot: SkillLoadoutSlot;
-
-  if (item.skillGearSlot === 'utility') {
-    const unlocked: SkillLoadoutSlot[] = ['utility1'];
-    if (state.unlockedSkillUtilitySlots >= 2) unlocked.push('utility2');
-    if (preferredSlot && unlocked.includes(preferredSlot)) {
-      targetSlot = preferredSlot;
-    } else {
-      const firstEmpty = unlocked.find((s) => !currentLoadout[s]);
-      targetSlot = firstEmpty ?? unlocked[0];
-    }
-  } else {
-    targetSlot = item.skillGearSlot;
+  const soulGear = SOUL_GEAR_BY_ID[itemId];
+  if (soulGear && (!isWorldRealmUnlocked(state.worldRealm, item.worldRealm) || getSkillLevel(state, 'soulCultivation') < soulGear.level)) {
+    return { state, error: `Requires ${WORLD_REALMS[item.worldRealm].name} and Soul Forging Lv ${soulGear.level}.` };
   }
 
+  const currentLoadout = getSkillLoadout(state, skill);
+  const targetSlot = getSkillEquipSlot(item.skillGearSlot, currentLoadout, state.unlockedSkillUtilitySlots, preferredSlot);
+
   const previous = currentLoadout[targetSlot] ?? null;
+  if (previous === itemId) return { state, error: 'Already equipped.' };
   let nextInv = state.inventory;
 
   // Stackable skill consumables remain in Spatial Ring and drain 1 per completed action
@@ -1255,22 +1247,7 @@ export function equipItem(
   }
 
   const activeLoadout = getActiveLoadout(state);
-  let targetSlot: EquipmentSlot;
-
-  if (item.slot === 'utility') {
-    const unlockedSlots: EquipmentSlot[] = ['utility1'];
-    if (state.unlockedUtilitySlots >= 2) unlockedSlots.push('utility2');
-    if (state.unlockedUtilitySlots >= 3) unlockedSlots.push('utility3');
-
-    if (preferredSlot && unlockedSlots.includes(preferredSlot)) {
-      targetSlot = preferredSlot;
-    } else {
-      const firstEmpty = unlockedSlots.find((s) => !activeLoadout.equipped[s]);
-      targetSlot = firstEmpty ?? unlockedSlots[0];
-    }
-  } else {
-    targetSlot = item.slot;
-  }
+  const targetSlot = getCombatEquipSlot(item.slot, activeLoadout.equipped, state.unlockedUtilitySlots, preferredSlot);
 
   const previouslyEquipped = activeLoadout.equipped[targetSlot];
   let nextInv = state.inventory;
@@ -1490,6 +1467,23 @@ export function consumeCultivationPill(
   const toConsume = Math.min(owned, Math.max(1, count));
   if (toConsume <= 0) return { state, qiGained: 0, consumed: 0, path };
 
+  if (path === 'soul') {
+    const gain = cappedSoulXp(state, item.qiGain * toConsume);
+    if (!gain) return { state, qiGained: 0, consumed: 0, path };
+    const consumed = Math.ceil(gain / item.qiGain);
+    const skill = state.skills.soulCultivation;
+    const xp = skill.xp + gain;
+    return {
+      state: {
+        ...state,
+        skills: { ...state.skills, soulCultivation: { ...skill, xp } },
+        paths: advanceSoulPath(state.paths, levelFromXp(xp)),
+        inventory: removeItemFromInventory(state.inventory, itemId, consumed),
+      },
+      qiGained: gain, consumed, path,
+    };
+  }
+
   const qiGained = item.qiGain * toConsume;
   const prevPath = state.paths[path];
   let nextStageIndex = prevPath.stageIndex;
@@ -1571,6 +1565,9 @@ export function buyShopUpgrade(
   if (!upgrade) return { state, error: 'Upgrade not found.' };
 
   const owned = state.shopPurchases[upgradeId] ?? 0;
+  if (upgrade.effect.grantItem && state.soulForging.scriptures.includes(upgrade.effect.grantItem.itemId)) {
+    return { state, error: 'Mind Scripture already discovered.' };
+  }
   if (owned >= upgrade.maxPurchases) return { state, error: 'Already purchased maximum rank.' };
   if (
     upgrade.effect.unlockLoadoutIndex !== undefined &&
@@ -1650,7 +1647,10 @@ export function buyShopUpgrade(
   if (upgrade.effect.grantItem) {
     const grantId = upgrade.effect.grantItem.itemId;
     const grantQty = upgrade.effect.grantItem.qty * batch.count;
-    if (ITEMS[grantId]?.category === 'body_manual') {
+    if (ITEMS[grantId]?.mindScripture) {
+      state = { ...state, soulForging: { ...state.soulForging, scriptures: [...state.soulForging.scriptures, grantId] } };
+      nextItemsObtained = { ...nextItemsObtained, [grantId]: 1 };
+    } else if (ITEMS[grantId]?.category === 'body_manual') {
       if (!nextUnlockedManuals.includes(grantId)) {
         nextUnlockedManuals = [...nextUnlockedManuals, grantId];
       }
@@ -1821,7 +1821,7 @@ export function attemptPathBreakthrough(
 ): BreakthroughOutcome {
   const stages = getPathStages(path);
   const pathState = state.paths[path];
-  if (pathState.stageIndex >= stages.length - 1) {
+  if (path === 'soul' || pathState.stageIndex >= stages.length - 1) {
     return { state, path, succeeded: false, rolledChance: 100, roll: 0, events: [] };
   }
 
@@ -1975,7 +1975,8 @@ export function attemptPathBreakthrough(
 
 export function attuneDivinationOmen(
   state: GameState,
-  itemId: string
+  itemId: string,
+  useShard = false
 ): { state: GameState; error?: string; events: GameEvent[] } {
   const offer = DIVINATION_OMEN_OFFERINGS.find((o) => o.itemId === itemId);
   if (!offer) return { state, error: 'Unknown Auspicious Omen.', events: [] };
@@ -1990,11 +1991,16 @@ export function attuneDivinationOmen(
   if (divLvl < offer.levelReq) {
     return { state, error: `Requires Divination Lv ${offer.levelReq}.`, events: [] };
   }
-  if (state.starlightMotes < offer.moteCost) {
+  const shard = useShard && offer.fateShard;
+  if (useShard && (!shard || !state.inventory[shard])) {
+    return { state, error: 'Missing the required Fate Shards.', events: [] };
+  }
+  if (!shard && state.starlightMotes < offer.moteCost) {
     return { state, error: `Requires ${offer.moteCost} Starlight Motes.`, events: [] };
   }
   const maxSlots = getMaxInventorySlots(state);
-  const added = addItemToInventory(state.inventory, itemId, 1, maxSlots);
+  const inventory = shard ? removeItemFromInventory(state.inventory, shard, 1) : state.inventory;
+  const added = addItemToInventory(inventory, itemId, 1, maxSlots);
   if (!added.added) {
     return { state, error: 'Spatial Ring is full.', events: [] };
   }
@@ -2002,7 +2008,7 @@ export function attuneDivinationOmen(
   return {
     state: {
       ...state,
-      starlightMotes: state.starlightMotes - offer.moteCost,
+      starlightMotes: state.starlightMotes - (shard ? 0 : offer.moteCost),
       inventory: added.inventory,
       stats: {
         ...state.stats,

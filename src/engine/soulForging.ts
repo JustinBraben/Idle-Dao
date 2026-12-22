@@ -1,1461 +1,498 @@
-import {
-  computeInnerAbyssBossWinChance,
-  DAO_STELES,
-  findBlockerItemInInventory,
-  findShortestHexPath,
-  getHexDistance,
-  getHexNeighbors,
-  getInnerAbyssDepthMultiplier,
-  getInnerAbyssTierForLayer,
-  getSoulForgingGlobalBonuses,
-  getSoulSubPathCap,
-  getSoulSubPathLevel,
-  getTotalSoulForgingLevel,
-  INNER_ABYSS_HAZARDS,
-  INNER_ABYSS_RECOVERY_MS,
-  parseHexKey,
-  SOUL_SEA_ORDER,
-  SOUL_SEAS,
-  soulSubPathXpForLevel,
-  WILL_STANCE_META,
-  WILL_TEMPERING_TIERS,
-} from '../data/soulForging';
-import { isWorldRealmUnlocked } from '../data/realms';
 import { ITEMS } from '../data/items';
+import { isWorldRealmUnlocked, WORLD_REALMS } from '../data/realms';
 import {
-  GameEvent,
-  GameState,
-  InnerAbyssExtractMode,
-  SoulSeaId,
-  SoulSubPathId,
-  WillStanceId,
-  WillTemperingTierId,
-} from '../types/game';
-import {
-  getActionModifiers,
-  getMaxInventorySlots,
-  getPlayerCombatStats,
-} from './modifiers';
+  abyssTier, advanceSoulPath, blueprintTier, cappedSoulXp, getTotalSoulForgingLevel, HEART_DEMONS, PROJECTION_REALMS,
+  MentalAttack, ProjectionRealm, SCRIPTURES, SOUL_ESSENCES, SOUL_INJURY_MESSAGE, SOUL_KEYS, SOUL_REALMS, SOUL_THRESHOLDS,
+} from '../data/soulForging';
+import { SOUL_GEAR_BY_ID, SoulSlot } from '../data/soulGear';
+import type { AbyssStrike, GameEvent, GameState, InnerAbyssState, SoulCheckpoint, SoulSubPathId, SoulTechnique } from '../types/game';
+import { getActionModifiers, getMaxInventorySlots } from './modifiers';
+import { randomInt } from './random';
 import { addItemToInventory, removeItemFromInventory } from './state';
-import { xpForLevel } from './xp';
+import { awardSkillAndMasteryXp, consumeSkillConsumableCharge } from './skillRewards';
+export { getSoulCap } from '../data/soulForging';
 
-// =========================================================================
-// SHARED HELPER: SYNC TOTAL SOUL FORGING SKILL XP & EMIT SUB-PATH LEVEL-UPS
-// =========================================================================
-export function syncSoulSkillXp(
-  state: GameState,
-  events: GameEvent[] = []
-): GameState {
-  const prevTotal = getTotalSoulForgingLevel({
-    ...state,
-    // use current xp-derived level on skills.soulCultivation? No, compare against previous synced xp
+export type SoulCommand =
+  | { type: 'start'; path: SoulSubPathId }
+  | { type: 'scripture'; id: string }
+  | { type: 'push'; checkpoint: SoulCheckpoint }
+  | { type: 'farm'; layer: number }
+  | { type: 'assign'; clone: number; mission: string | null }
+  | { type: 'technique'; skill: SoulTechnique }
+  | { type: 'toggle'; setting: 'autoResume' | 'autoThreshold' }
+  | { type: 'threshold'; value: number }
+  | { type: 'upgrade' };
+
+export function cloneCount(level: number) {
+  return level >= 75 ? 3 : level >= 40 ? 2 : 1;
+}
+
+export function getSoulStats(state: GameState) {
+  const sf = state.soulForging;
+  const level = getTotalSoulForgingLevel(state);
+  const gear = (slot: SoulSlot) => {
+    const id = state.skillEquipment.soulCultivation?.[slot];
+    const piece = id && SOUL_GEAR_BY_ID[id];
+    return piece && piece.level <= level && isWorldRealmUnlocked(state.worldRealm, ITEMS[id].worldRealm) ? piece : undefined;
+  };
+  const vessel = gear('tool');
+  const anchor = gear('head');
+  const mantle = gear('chest');
+  const book = SCRIPTURES.find(s => s.id === sf.equippedScripture && s.levelReq <= level &&
+    isWorldRealmUnlocked(state.worldRealm, ITEMS[s.id].worldRealm)) ?? SCRIPTURES[0];
+  const mods = getActionModifiers(state, 'soulCultivation', 'innerAbyss', 2500);
+  const speed = 1 - mods.speedReductionPct / 100;
+  const interval = vessel?.interval ?? 2600;
+  const dps = (7 + level * 0.36 + (vessel?.dps ?? 0)) * (1 + (book.dps ?? 0) / 100);
+  const lash = Math.round(dps * interval / 1000);
+  const lashSpread = Math.round(lash * .1);
+  const lashMs = Math.round(interval * speed);
+  const resumeTier = SOUL_REALMS.filter(r => state.shopPurchases[`soul_resume_${r}`] > 0).length;
+  const thresholds = SOUL_THRESHOLDS.filter((_, i) => state.shopPurchases[`soul_threshold_${SOUL_REALMS[i]}`] > 0);
+  const threshold = thresholds.find(value => value === sf.preferredThreshold) ?? thresholds[thresholds.length - 1] ?? 0;
+  return {
+    level, book, speed, lash, lashMin: lash - lashSpread, lashMax: lash + lashSpread,
+    lashMs, dps: Math.round(lash * 1000 / lashMs),
+    recovery: 2 * (1 + book.recovery / 100) * (sf.injured ? 0.7 : 1) / speed,
+    xp: mods.xpMultiplier, flatDR: (anchor?.flatDR ?? 0) + (book.flatDR ?? 0),
+    allDR: (book.allDR ?? 0) + (mantle?.allDR ?? 0),
+    failureDR: (book.failureDR ?? 0) + (mantle?.failureDR ?? 0) + Math.floor(sf.upgradeLevel / 2) * 4,
+    evade: mantle?.evade ?? 0, window: mantle?.window ?? 0, lockMs: 30000 - (book.lockReduction ?? 0) * 1000,
+    reflect: .6 * (1 + ((book.reflect ?? 0) + (mantle?.reflect ?? 0)) / 100),
+    success: (book.success ?? 0) + Math.ceil(sf.upgradeLevel / 2) * 2,
+    resumeTier, thresholds, threshold,
+    upgradeCost: 5 * (sf.upgradeLevel + 1),
+  };
+}
+export type SoulStats = ReturnType<typeof getSoulStats>;
+
+export function missionRequirement(state: GameState, mission: ProjectionRealm) {
+  if (!isWorldRealmUnlocked(state.worldRealm, mission.realm)) return WORLD_REALMS[mission.realm].name;
+  if (getTotalSoulForgingLevel(state) < mission.level) return `Lv ${mission.level}`;
+  if (mission.key && !state.stats.itemsObtained[mission.key] && !state.inventory[mission.key]) {
+    return `${ITEMS[mission.key].name} • L${(SOUL_KEYS.indexOf(mission.key) + 1) * 11}`;
+  }
+  return '';
+}
+
+export function missionPreview(state: GameState, mission: ProjectionRealm, stats = getSoulStats(state)) {
+  const count = state.soulForging.clones.slice(0, cloneCount(stats.level)).filter(c => c.mission === mission.id).length;
+  const damage = (mission.damage + (mission.backlash ?? 0) - stats.flatDR) * (1 - stats.failureDR / 100);
+  return {
+    count, chance: Math.min(98, mission.chance + stats.success + Math.max(0, count - 1) * 6),
+    duration: Math.round(mission.seconds * 1000 * stats.speed),
+    failure: Math.max(1, Math.round(damage * (1 - stats.allDR / 100))),
+    reform: Math.round((5000 + Math.floor(mission.level / 10) * 550) * (1 - (stats.book.reform ?? 0) / 100)),
+  };
+}
+
+export function abyssEncounter(a: InnerAbyssState) {
+  const tier = abyssTier(a.currentLayer);
+  const boss = a.currentLayer % 11 === 0;
+  const enemy = HEART_DEMONS[tier][boss ? 3 : a.enemyIndex];
+  const skill = enemy.skills[a.castIndex % enemy.skills.length];
+  const maxHp = Math.round(enemy.hp * (boss ? 1 : 1 + ((a.currentLayer - 1) % 11) * .16));
+  return { enemy, skill, boss, maxHp, tier };
+}
+
+export function abyssRequirement(state: GameState, layer: number) {
+  const tier = abyssTier(layer);
+  const level = [1, 51, 81][tier];
+  if (!Number.isInteger(layer) || layer < 1 || layer > 33 || layer > state.soulForging.innerAbyss.highestLayerCleared + 1) return 'Clear the preceding layer first.';
+  if (getTotalSoulForgingLevel(state) < level) return `Requires Soul Forging Lv ${level}.`;
+  if (!isWorldRealmUnlocked(state.worldRealm, SOUL_REALMS[tier])) return `Requires ${WORLD_REALMS[SOUL_REALMS[tier]].name}.`;
+  return '';
+}
+
+// Only mutate this private copy during an action or a batch of offline events.
+function draft(state: GameState): GameState {
+  const soul = state.soulForging;
+  return { ...state, soulForging: { ...soul, innerAbyss: { ...soul.innerAbyss }, clones: soul.clones.map(c => ({ ...c })) } };
+}
+
+function beginEncounter(a: InnerAbyssState, layer: number, rng: () => number) {
+  a.currentLayer = layer;
+  a.enemyIndex = layer % 11 === 0 ? 3 : Math.min(2, Math.floor(rng() * 3));
+  a.hp = abyssEncounter(a).maxHp;
+  a.lashMs = a.attackMs = a.attacks = a.castMs = a.castIndex = a.stunMs = a.debuffMs = 0;
+  a.lastHit = '';
+}
+
+function start(state: GameState, path: SoulSubPathId, rng: () => number): string | undefined {
+  const sf = state.soulForging;
+  if (sf.injured && path !== 'meditation') return SOUL_INJURY_MESSAGE;
+  if (path === 'meditation' && !sf.damage) return 'Your soul is already at peace.';
+  if (path === 'innerAbyss') {
+    const a = sf.innerAbyss;
+    const layer = a.mode === 'farm' ? a.farmLayer : a.startingCheckpoint;
+    const reason = abyssRequirement(state, layer);
+    if (reason) return reason;
+    beginEncounter(a, layer, rng);
+  }
+  if (path === 'projection' && !activeMissions(state).length) return 'Assign a clone to an unlocked realm first.';
+  state.activeAction = { type: 'soulCultivation', subPath: path, actionId: path, elapsedMs: 0 };
+}
+
+function activeMissions(state: GameState) {
+  return state.soulForging.clones.slice(0, cloneCount(getTotalSoulForgingLevel(state))).flatMap(clone => {
+    const mission = PROJECTION_REALMS.find(m => m.id === clone.mission);
+    return mission && !missionRequirement(state, mission) ? [{ clone, mission }] : [];
   });
-  void prevTotal;
-  const totalLv = getTotalSoulForgingLevel(state);
-  const targetSkillLevel = Math.max(1, totalLv);
-  const syncedXp = xpForLevel(targetSkillLevel);
-  if (state.skills.soulCultivation.xp === syncedXp) return state;
-
-  const prevSyncedLv = Math.max(
-    1,
-    Math.min(
-      99,
-      state.skills.soulCultivation.xp > 0
-        ? (() => {
-            let lv = 1;
-            for (let i = 2; i <= 99; i++) {
-              if (state.skills.soulCultivation.xp >= xpForLevel(i)) lv = i;
-              else break;
-            }
-            return lv;
-          })()
-        : 1
-    )
-  );
-  if (targetSkillLevel > prevSyncedLv && totalLv >= 2) {
-    events.push({
-      id: `lvl-soulCultivation-${targetSkillLevel}-${Date.now()}-${Math.random()}`,
-      kind: 'level_up',
-      title: `Soul Forging reached Level ${targetSkillLevel}!`,
-      detail: `+2 Mental Resistance, +1.2% Global Accuracy, +0.3% Crit Chance`,
-    });
-  }
-
-  return {
-    ...state,
-    skills: {
-      ...state.skills,
-      soulCultivation: {
-        ...state.skills.soulCultivation,
-        xp: syncedXp,
-      },
-    },
-  };
 }
 
-function awardSubPathXp(
-  state: GameState,
-  subPath: SoulSubPathId,
-  rawXp: number,
-  events: GameEvent[]
-): GameState {
-  if (rawXp <= 0) return state;
-  const cap = getSoulSubPathCap(state.worldRealm);
-  const maxXpAtCap = soulSubPathXpForLevel(cap);
-  const prevXp = state.soulForging[subPath].xp;
-  if (prevXp >= maxXpAtCap) return state;
-
-  const prevLv = getSoulSubPathLevel(prevXp, state.worldRealm);
-  const nextXp = Math.min(maxXpAtCap, prevXp + Math.round(rawXp));
-  const nextLv = getSoulSubPathLevel(nextXp, state.worldRealm);
-
-  let nextState: GameState = {
-    ...state,
-    soulForging: {
-      ...state.soulForging,
-      [subPath]: {
-        ...state.soulForging[subPath],
-        xp: nextXp,
-      },
-    },
-  };
-
-  if (nextLv > prevLv) {
-    const label =
-      subPath === 'innerAbyss'
-        ? 'Inner Abyss'
-        : subPath === 'spiritCharting'
-          ? 'Spirit Charting'
-          : 'Will Tempering';
-    events.push({
-      id: `soul-sub-${subPath}-${nextLv}-${Date.now()}-${Math.random()}`,
-      kind: 'level_up',
-      title: `${label} reached Level ${nextLv}/33!`,
-    });
-  }
-
-  nextState = syncSoulSkillXp(nextState, events);
-  return nextState;
+function notify(events: GameEvent[], title: string, kind: GameEvent['kind'] = 'info') {
+  events.push({ id: `soul-${Date.now()}-${events.length}`, title, kind });
 }
 
-function getSoulXpMultiplier(state: GameState): number {
-  const mods = getActionModifiers(state, 'soulCultivation', 'soul_global', 2500);
-  const sfBonuses = getSoulForgingGlobalBonuses(state);
-  return mods.xpMultiplier * (1 + sfBonuses.soulXpPct / 100);
-}
-
-function getSoulSpeedMultiplier(state: GameState, extraPct = 0): number {
-  const mods = getActionModifiers(state, 'soulCultivation', 'soul_global', 2500);
-  const totalRed = Math.min(72, Math.max(0, mods.speedReductionPct + extraPct));
-  return 1 - totalRed / 100;
-}
-
-// =========================================================================
-// PATH 1: INNER ABYSS ACTIONS & TICK LOGIC
-// =========================================================================
-export function updateInnerAbyssConfig(
-  state: GameState,
-  patch: Partial<{
-    startingCheckpoint: 1 | 12 | 23;
-    extractMode: InnerAbyssExtractMode;
-    targetLayer: number;
-    maxInstabilityPct: number;
-    autoRestart: boolean;
-    autoChallengeBoss: boolean;
-  }>
-): GameState {
-  const ia = state.soulForging.innerAbyss;
-  let nextCp = ia.startingCheckpoint;
-  if (patch.startingCheckpoint && ia.unlockedCheckpoints.includes(patch.startingCheckpoint)) {
-    const cpTier = getInnerAbyssTierForLayer(patch.startingCheckpoint);
-    if (isWorldRealmUnlocked(state.worldRealm, cpTier.worldRealm)) {
-      nextCp = patch.startingCheckpoint;
-    }
-  }
-  const targetLayer =
-    patch.targetLayer !== undefined
-      ? Math.max(1, Math.min(33, Math.floor(patch.targetLayer)))
-      : ia.targetLayer;
-  const maxInstabilityPct =
-    patch.maxInstabilityPct !== undefined
-      ? Math.max(10, Math.min(95, Math.floor(patch.maxInstabilityPct)))
-      : ia.maxInstabilityPct;
-
-  return {
-    ...state,
-    soulForging: {
-      ...state.soulForging,
-      innerAbyss: {
-        ...ia,
-        startingCheckpoint: nextCp,
-        extractMode: patch.extractMode ?? ia.extractMode,
-        targetLayer,
-        maxInstabilityPct,
-        autoRestart: patch.autoRestart !== undefined ? patch.autoRestart : ia.autoRestart,
-        autoChallengeBoss:
-          patch.autoChallengeBoss !== undefined ? patch.autoChallengeBoss : ia.autoChallengeBoss,
-      },
-    },
-  };
-}
-
-export function startInnerAbyssDelve(state: GameState): GameState {
-  const ia = state.soulForging.innerAbyss;
-  const cpTier = getInnerAbyssTierForLayer(ia.startingCheckpoint);
-  const validCp = isWorldRealmUnlocked(state.worldRealm, cpTier.worldRealm)
-    ? ia.startingCheckpoint
-    : 1;
-
-  return {
-    ...state,
-    soulForging: {
-      ...state.soulForging,
-      innerAbyss: {
-        ...ia,
-        startingCheckpoint: validCp,
-        currentLayer: validCp,
-        unbankedXp: 0,
-        unbankedShards: 0,
-        instabilityPct: 0,
-        activeHazard: null,
-        recoveryRemainingMs: 0,
-      },
-    },
-    activeAction: {
-      type: 'soulCultivation',
-      subPath: 'innerAbyss',
-      actionId: 'soul_inner_abyss',
-      elapsedMs: 0,
-    },
-  };
-}
-
-export function extractInnerAbyss(
-  state: GameState,
-  events: GameEvent[] = [],
-  reason = 'Manual Extraction'
-): GameState {
-  const ia = state.soulForging.innerAbyss;
-  const bankedXp = Math.round(ia.unbankedXp);
-  const bankedShards = Math.floor(ia.unbankedShards);
-
-  let nextInv = state.inventory;
-  const nextItemsObtained = { ...state.stats.itemsObtained };
-  if (bankedShards > 0) {
-    const maxSlots = getMaxInventorySlots(state);
-    const added = addItemToInventory(nextInv, 'mat_soul_shard', bankedShards, maxSlots);
-    if (added.added) {
-      nextInv = added.inventory;
-      nextItemsObtained['mat_soul_shard'] = (nextItemsObtained['mat_soul_shard'] ?? 0) + bankedShards;
-    }
-  }
-
-  let nextState: GameState = {
-    ...state,
-    inventory: nextInv,
-    soulForging: {
-      ...state.soulForging,
-      innerAbyss: {
-        ...ia,
-        currentLayer: 0,
-        unbankedXp: 0,
-        unbankedShards: 0,
-        instabilityPct: 0,
-        activeHazard: null,
-        totalExtractions: bankedXp > 0 || bankedShards > 0 ? ia.totalExtractions + 1 : ia.totalExtractions,
-        lastRunSummary: `${reason}: Banked +${bankedXp.toLocaleString()} XP & +${bankedShards} Soul Shards.`,
-      },
-    },
-    stats: {
-      ...state.stats,
-      itemsObtained: nextItemsObtained,
-    },
-  };
-
-  if (bankedXp > 0) {
-    nextState = awardSubPathXp(nextState, 'innerAbyss', bankedXp, events);
-  }
-
-  if (nextState.soulForging.innerAbyss.autoRestart && reason !== 'Manual Extraction') {
-    const cpTier = getInnerAbyssTierForLayer(nextState.soulForging.innerAbyss.startingCheckpoint);
-    const validCp = isWorldRealmUnlocked(nextState.worldRealm, cpTier.worldRealm)
-      ? nextState.soulForging.innerAbyss.startingCheckpoint
-      : 1;
-    nextState = {
-      ...nextState,
-      soulForging: {
-        ...nextState.soulForging,
-        innerAbyss: {
-          ...nextState.soulForging.innerAbyss,
-          startingCheckpoint: validCp,
-          currentLayer: validCp,
-        },
-      },
-      activeAction: {
-        type: 'soulCultivation',
-        subPath: 'innerAbyss',
-        actionId: 'soul_inner_abyss',
-        elapsedMs: 0,
-      },
-    };
-  } else {
-    nextState = {
-      ...nextState,
-      activeAction: { type: 'idle' },
-    };
-  }
-
-  return nextState;
-}
-
-function rollHazardForTier(tier: 1 | 2 | 3, rng: () => number): string | null {
-  if (tier === 1) return null;
-  if (tier === 2) {
-    if (rng() < 0.34) return rng() < 0.55 ? 'illusion_fog' : 'echoing_doubt';
-    return null;
-  }
-  if (rng() < 0.48) {
-    const pool = ['void_drain', 'fractured_sense', 'abyssal_whisper'];
-    return pool[Math.floor(rng() * pool.length)];
-  }
-  return null;
-}
-
-function tickInnerAbyss(
-  inputState: GameState,
-  deltaMs: number,
-  events: GameEvent[],
-  rng: () => number
-): GameState {
-  let state = inputState;
-  const active = state.activeAction;
-  if (active.type !== 'soulCultivation' || active.subPath !== 'innerAbyss') return state;
-
-  let elapsed = active.elapsedMs + deltaMs;
-  let guard = 0;
-
-  while (guard < 60) {
-    guard++;
-    const ia = state.soulForging.innerAbyss;
-
-    // 1. Qi Deviation Recovery Cooldown
-    if (ia.recoveryRemainingMs > 0) {
-      const consumed = Math.min(elapsed, ia.recoveryRemainingMs);
-      const rem = Math.max(0, ia.recoveryRemainingMs - consumed);
-      elapsed -= consumed;
-      state = {
-        ...state,
-        soulForging: {
-          ...state.soulForging,
-          innerAbyss: {
-            ...ia,
-            recoveryRemainingMs: rem,
-          },
-        },
-      };
-      if (rem > 0) break;
-      if (ia.autoRestart) {
-        const cpTier = getInnerAbyssTierForLayer(ia.startingCheckpoint);
-        const validCp = isWorldRealmUnlocked(state.worldRealm, cpTier.worldRealm)
-          ? ia.startingCheckpoint
-          : 1;
-        state = {
-          ...state,
-          soulForging: {
-            ...state.soulForging,
-            innerAbyss: {
-              ...state.soulForging.innerAbyss,
-              currentLayer: validCp,
-              instabilityPct: 0,
-              unbankedXp: 0,
-              unbankedShards: 0,
-              activeHazard: null,
-            },
-          },
-        };
-        continue;
-      } else {
-        return { ...state, activeAction: { type: 'idle' } };
-      }
-    }
-
-    const layer = Math.max(1, ia.currentLayer || ia.startingCheckpoint);
-    const tier = getInnerAbyssTierForLayer(layer);
-    const maxUnlockedLayer =
-      state.worldRealm === 'divine' ? 33 : state.worldRealm === 'immortal' ? 22 : 11;
-
-    if (layer > maxUnlockedLayer) {
-      state = extractInnerAbyss(state, events, 'Realm Ceiling Auto-Extract');
-      if (state.activeAction.type === 'idle') return state;
-      elapsed = 0;
-      continue;
-    }
-
-    const isBossLayer = layer === 11 || layer === 22 || layer === 33;
-    // Default AFK protection: Auto-Extract right before an undefeated Boss unless Auto-Challenge Boss is ON
-    if (isBossLayer && !ia.autoChallengeBoss && !ia.bossesDefeated.includes(layer)) {
-      state = extractInnerAbyss(state, events, `Auto-Extracted before ${tier.bossName} (Layer ${layer})`);
-      if (state.activeAction.type === 'idle') return state;
-      elapsed = 0;
-      continue;
-    }
-
-    const hazardDef = ia.activeHazard ? INNER_ABYSS_HAZARDS[ia.activeHazard] : null;
-    const speedPenalty = hazardDef?.speedPenaltyPct ?? 0;
-    const layerDurationMs = Math.max(
-      900,
-      Math.round(tier.baseLayerMs * getSoulSpeedMultiplier(state, -speedPenalty) * (isBossLayer ? 1.45 : 1))
-    );
-
-    if (elapsed < layerDurationMs) break;
-    elapsed -= layerDurationMs;
-
-    const mentalRes = getPlayerCombatStats(state).mentalResistance;
-    const xpMult = getSoulXpMultiplier(state);
-
-    // 2. Boss Layer Resolution
-    if (isBossLayer) {
-      const bossLayer = layer as 11 | 22 | 33;
-      const winChance = computeInnerAbyssBossWinChance(state, bossLayer, mentalRes);
-      const won = rng() * 100 < winChance;
-
-      if (won) {
-        const alreadyDefeated = ia.bossesDefeated.includes(bossLayer);
-        const nextBosses = alreadyDefeated ? ia.bossesDefeated : [...ia.bossesDefeated, bossLayer];
-        const nextCheckpoints = [...ia.unlockedCheckpoints];
-        if (bossLayer === 11 && !nextCheckpoints.includes(12)) nextCheckpoints.push(12);
-        if (bossLayer === 22 && !nextCheckpoints.includes(23)) nextCheckpoints.push(23);
-
-        const bossXp = Math.round(tier.baseXpPerLayer * 4.5 * xpMult);
-        const bossShards = tier.baseShardsPerLayer * 5;
-
-        events.push({
-          id: `abyss-boss-win-${bossLayer}-${Date.now()}-${Math.random()}`,
-          kind: 'breakthrough',
-          title: `Defeated ${tier.bossName} (Layer ${bossLayer})!`,
-          detail:
-            bossLayer === 11 && !alreadyDefeated
-              ? 'Unlocked Layer 12 Checkpoint & +15 Mental Resistance!'
-              : bossLayer === 22 && !alreadyDefeated
-                ? 'Unlocked Layer 23 Checkpoint & +15 Mental Resistance!'
-                : `Claimed +${bossShards} Soul Shards & bonus XP!`,
-        });
-
-        state = {
-          ...state,
-          soulForging: {
-            ...state.soulForging,
-            innerAbyss: {
-              ...ia,
-              bossesDefeated: nextBosses,
-              unlockedCheckpoints: nextCheckpoints,
-              unbankedXp: ia.unbankedXp + bossXp,
-              unbankedShards: ia.unbankedShards + bossShards,
-              highestLayerCleared: Math.max(ia.highestLayerCleared, bossLayer),
-            },
-          },
-          stats: {
-            ...state.stats,
-            totalActionsCompleted: state.stats.totalActionsCompleted + 1,
-            skillActionTotals: {
-              ...state.stats.skillActionTotals,
-              soulCultivation: (state.stats.skillActionTotals.soulCultivation ?? 0) + 1,
-            },
-            actionCompletions: {
-              ...state.stats.actionCompletions,
-              soul_inner_abyss: (state.stats.actionCompletions['soul_inner_abyss'] ?? 0) + 1,
-            },
-          },
-        };
-
-        // After defeating a tier boss, automatically bank the victory spoils cleanly
-        state = extractInnerAbyss(state, events, `Conquered ${tier.bossName} (Layer ${bossLayer})`);
-        if (state.activeAction.type === 'idle') return state;
-        elapsed = 0;
-        continue;
-      } else {
-        // Boss defeated player -> Qi Deviation!
-        events.push({
-          id: `abyss-boss-fail-${bossLayer}-${Date.now()}-${Math.random()}`,
-          kind: 'warning',
-          title: `Qi Deviation vs ${tier.bossName}!`,
-          detail: 'Unbanked run rewards shattered. Recovering mind before next delve.',
-        });
-        state = {
-          ...state,
-          soulForging: {
-            ...state.soulForging,
-            innerAbyss: {
-              ...ia,
-              currentLayer: 0,
-              unbankedXp: 0,
-              unbankedShards: 0,
-              instabilityPct: 0,
-              activeHazard: null,
-              recoveryRemainingMs: INNER_ABYSS_RECOVERY_MS,
-              totalDeviations: ia.totalDeviations + 1,
-              lastRunSummary: `Qi Deviation against ${tier.bossName} (Layer ${bossLayer}). Lost unbanked pool.`,
-            },
-          },
-        };
-        if (!ia.autoRestart) {
-          return { ...state, activeAction: { type: 'idle' } };
-        }
-        continue;
-      }
-    }
-
-    // 3. Regular Layer Clear -> Instability check + Accumulate Unbanked Pool
-    const layersInRun = Math.max(1, layer - ia.startingCheckpoint + 1);
-    const resReduction = Math.min(0.45, mentalRes * 0.0025);
-    const hazardInstab = hazardDef?.extraInstability ?? 0;
-    const rawGain = (tier.instabilityPerLayer + hazardInstab) * (1 - resReduction);
-    const nextInstability = Math.min(100, Math.round((ia.instabilityPct + rawGain) * 10) / 10);
-
-    // Risk roll scales quadratically so low instability is very safe while pushing deep gets tense
-    const failRollChance = Math.min(0.92, Math.pow(nextInstability / 100, 1.85) * 0.78);
-    if (nextInstability >= 100 || (nextInstability >= 18 && rng() < failRollChance)) {
-      events.push({
-        id: `abyss-deviate-${layer}-${Date.now()}-${Math.random()}`,
-        kind: 'warning',
-        title: `Qi Deviation at Layer ${layer}!`,
-        detail: `Mental Instability (${Math.round(nextInstability)}%) overwhelmed your focus. Unbanked spoils lost.`,
-      });
-      state = {
-        ...state,
-        soulForging: {
-          ...state.soulForging,
-          innerAbyss: {
-            ...ia,
-            currentLayer: 0,
-            unbankedXp: 0,
-            unbankedShards: 0,
-            instabilityPct: 0,
-            activeHazard: null,
-            recoveryRemainingMs: INNER_ABYSS_RECOVERY_MS,
-            totalDeviations: ia.totalDeviations + 1,
-            lastRunSummary: `Qi Deviation at Layer ${layer} (${Math.round(nextInstability)}% Instability).`,
-          },
-        },
-      };
-      if (!ia.autoRestart) {
-        return { ...state, activeAction: { type: 'idle' } };
-      }
-      continue;
-    }
-
-    const depthMult = getInnerAbyssDepthMultiplier(layersInRun);
-    const xpPenMult = hazardDef?.xpPenaltyPct ? 1 - hazardDef.xpPenaltyPct / 100 : 1;
-    const layerXp = Math.round(tier.baseXpPerLayer * depthMult * xpMult * xpPenMult);
-    const layerShards = Math.max(1, Math.round(tier.baseShardsPerLayer * depthMult));
-    const nextLayer = layer + 1;
-    const nextTier = getInnerAbyssTierForLayer(nextLayer);
-    const nextHazard = rollHazardForTier(nextTier.tier, rng);
-
-    state = {
-      ...state,
-      soulForging: {
-        ...state.soulForging,
-        innerAbyss: {
-          ...ia,
-          currentLayer: nextLayer,
-          unbankedXp: ia.unbankedXp + layerXp,
-          unbankedShards: ia.unbankedShards + layerShards,
-          instabilityPct: nextInstability,
-          activeHazard: nextHazard,
-          highestLayerCleared: Math.max(ia.highestLayerCleared, layer),
-        },
-      },
-      stats: {
-        ...state.stats,
-        totalActionsCompleted: state.stats.totalActionsCompleted + 1,
-        skillActionTotals: {
-          ...state.stats.skillActionTotals,
-          soulCultivation: (state.stats.skillActionTotals.soulCultivation ?? 0) + 1,
-        },
-        actionCompletions: {
-          ...state.stats.actionCompletions,
-          soul_inner_abyss: (state.stats.actionCompletions['soul_inner_abyss'] ?? 0) + 1,
-        },
-      },
-    };
-
-    // Check configured AFK Auto-Extract trigger
-    const hitLayerTrigger = ia.extractMode === 'layer' && layer >= ia.targetLayer;
-    const hitInstabilityTrigger =
-      ia.extractMode === 'instability' && nextInstability >= ia.maxInstabilityPct;
-    if (hitLayerTrigger || hitInstabilityTrigger) {
-      state = extractInnerAbyss(
-        state,
-        events,
-        hitLayerTrigger
-          ? `Auto-Extracted at Layer ${layer}`
-          : `Auto-Extracted at ${Math.round(nextInstability)}% Instability`
-      );
-      if (state.activeAction.type === 'idle') return state;
-      elapsed = 0;
-    }
-  }
-
-  return {
-    ...state,
-    activeAction: {
-      type: 'soulCultivation',
-      subPath: 'innerAbyss',
-      actionId: 'soul_inner_abyss',
-      elapsedMs: elapsed,
-    },
-  };
-}
-
-// =========================================================================
-// PATH 2: SPIRIT CHARTING ACTIONS & TICK LOGIC
-// =========================================================================
-export function isSoulSeaUnlocked(state: GameState, seaId: SoulSeaId): boolean {
-  const sea = SOUL_SEAS[seaId];
-  if (!isWorldRealmUnlocked(state.worldRealm, sea.worldRealm)) return false;
-  const chartLv = getSoulSubPathLevel(state.soulForging.spiritCharting.xp, state.worldRealm);
-  return chartLv >= sea.minChartingLevel;
-}
-
-export function selectSoulSea(state: GameState, seaId: SoulSeaId): GameState {
-  if (!isSoulSeaUnlocked(state, seaId)) return state;
-  const sc = state.soulForging.spiritCharting;
-  if (sc.activeSeaId === seaId) return state;
-  return {
-    ...state,
-    soulForging: {
-      ...state.soulForging,
-      spiritCharting: {
-        ...sc,
-        activeSeaId: seaId,
-        waypointQueue: [],
-        harvestingTileKey: null,
-        harvestingSeaId: null,
-      },
-    },
-    activeAction:
-      state.activeAction.type === 'soulCultivation' && state.activeAction.subPath === 'spiritCharting'
-        ? { type: 'idle' }
-        : state.activeAction,
-  };
-}
-
-export function updateSpiritChartingConfig(
-  state: GameState,
-  patch: Partial<{ autoSurvey: boolean; autoUseBlockers: boolean; clearWaypoints: boolean }>
-): GameState {
-  const sc = state.soulForging.spiritCharting;
-  return {
-    ...state,
-    soulForging: {
-      ...state.soulForging,
-      spiritCharting: {
-        ...sc,
-        autoSurvey: patch.autoSurvey !== undefined ? patch.autoSurvey : sc.autoSurvey,
-        autoUseBlockers:
-          patch.autoUseBlockers !== undefined ? patch.autoUseBlockers : sc.autoUseBlockers,
-        waypointQueue: patch.clearWaypoints ? [] : sc.waypointQueue,
-      },
-    },
-  };
-}
-
-function findNextAutoSurveyTile(state: GameState, seaId: SoulSeaId): string | null {
-  const sea = SOUL_SEAS[seaId];
-  const sc = state.soulForging.spiritCharting;
-  const cleared = new Set(sc.clearedTilesBySea[seaId] ?? ['0,0']);
-
-  // 1. Respect queued waypoint tiles first!
-  for (const wKey of sc.waypointQueue) {
-    if (cleared.has(wKey)) continue;
-    const tile = sea.tileMap[wKey];
-    if (!tile) continue;
-    const isAdj = getHexNeighbors(tile.q, tile.r).some((nb) => cleared.has(nb.key));
-    if (!isAdj) continue;
-    if (tile.blockerKind) {
-      if (!sc.autoUseBlockers) return null;
-      if (!findBlockerItemInInventory(state.inventory, tile.blockerKind)) return null;
-    }
-    return wKey;
-  }
-
-  // 2. Spiral / nearest lowest-cost unblocked adjacent fogged tile!
-  const candidates: { key: string; cost: number; dist: number; isBlocker: boolean }[] = [];
-  const seen = new Set<string>();
-  for (const cKey of cleared) {
-    const { q, r } = parseHexKey(cKey);
-    for (const nb of getHexNeighbors(q, r)) {
-      if (cleared.has(nb.key) || seen.has(nb.key)) continue;
-      seen.add(nb.key);
-      const tile = sea.tileMap[nb.key];
-      if (!tile) continue;
-      if (tile.blockerKind) {
-        if (!sc.autoUseBlockers) continue;
-        if (!findBlockerItemInInventory(state.inventory, tile.blockerKind)) continue;
-      }
-      candidates.push({
-        key: nb.key,
-        cost: tile.surveyMs,
-        dist: getHexDistance(0, 0, tile.q, tile.r),
-        isBlocker: Boolean(tile.blockerKind),
-      });
-    }
-  }
-
-  if (candidates.length === 0) return null;
-  candidates.sort((a, b) => {
-    if (a.isBlocker !== b.isBlocker) return a.isBlocker ? 1 : -1;
-    if (a.dist !== b.dist) return a.dist - b.dist;
-    return a.cost - b.cost;
-  });
-  return candidates[0].key;
-}
-
-function findBestUnlockedLotusNode(
-  state: GameState
-): { seaId: SoulSeaId; tileKey: string } | null {
-  // Prefer highest-tier unlocked sea with a discovered Soul Lotus (or Sunken Echo fallback)
-  for (let i = SOUL_SEA_ORDER.length - 1; i >= 0; i--) {
-    const seaId = SOUL_SEA_ORDER[i];
-    if (!isSoulSeaUnlocked(state, seaId)) continue;
-    const sea = SOUL_SEAS[seaId];
-    const cleared = state.soulForging.spiritCharting.clearedTilesBySea[seaId] ?? [];
-    const lotus = cleared.find((k) => sea.tileMap[k]?.terrain === 'soul_lotus');
-    if (lotus) return { seaId, tileKey: lotus };
-  }
-  for (let i = SOUL_SEA_ORDER.length - 1; i >= 0; i--) {
-    const seaId = SOUL_SEA_ORDER[i];
-    if (!isSoulSeaUnlocked(state, seaId)) continue;
-    const sea = SOUL_SEAS[seaId];
-    const cleared = state.soulForging.spiritCharting.clearedTilesBySea[seaId] ?? [];
-    const echo = cleared.find((k) => sea.tileMap[k]?.terrain === 'sunken_echo');
-    if (echo) return { seaId, tileKey: echo };
-  }
-  return null;
-}
-
-export function clickSpiritChartingHex(
-  state: GameState,
-  tileKey: string
-): { state: GameState; error?: string; info?: string } {
-  const sc = state.soulForging.spiritCharting;
-  const seaId = sc.activeSeaId;
-  const sea = SOUL_SEAS[seaId];
-  const tile = sea.tileMap[tileKey];
-  if (!tile) return { state };
-
-  const cleared = new Set(sc.clearedTilesBySea[seaId] ?? ['0,0']);
-
-  // Case A: Clicking a discovered repeatable Soul Lotus or Sunken Echo -> park & harvest!
-  if (cleared.has(tileKey)) {
-    if (tile.terrain === 'soul_lotus' || tile.terrain === 'sunken_echo') {
-      return {
-        state: {
-          ...state,
-          soulForging: {
-            ...state.soulForging,
-            spiritCharting: {
-              ...sc,
-              waypointQueue: [],
-              harvestingTileKey: tileKey,
-              harvestingSeaId: seaId,
-            },
-          },
-          activeAction: {
-            type: 'soulCultivation',
-            subPath: 'spiritCharting',
-            actionId: 'soul_spirit_charting',
-            elapsedMs: 0,
-            targetTileKey: tileKey,
-          },
-        },
-        info: `Harvesting ${tile.label}.`,
-      };
-    }
-    return { state };
-  }
-
-  // Case B: Clicking an adjacent fogged hex -> begin surveying immediately!
-  const isAdjacent = getHexNeighbors(tile.q, tile.r).some((nb) => cleared.has(nb.key));
-  if (isAdjacent) {
-    if (tile.blockerKind) {
-      const matId = findBlockerItemInInventory(state.inventory, tile.blockerKind);
-      if (!matId) {
-        return {
-          state,
-          error:
-            tile.blockerKind === 'talisman'
-              ? `Requires a crafted Talisman in your Spatial Ring to clear ${tile.label}.`
-              : `Requires a Divination Omen or Ward Talisman to disperse ${tile.label}.`,
-        };
-      }
-    }
-    return {
-      state: {
-        ...state,
-        soulForging: {
-          ...state.soulForging,
-          spiritCharting: {
-            ...sc,
-            waypointQueue: [tileKey],
-            harvestingTileKey: null,
-            harvestingSeaId: null,
-          },
-        },
-        activeAction: {
-          type: 'soulCultivation',
-          subPath: 'spiritCharting',
-          actionId: 'soul_spirit_charting',
-          elapsedMs: 0,
-          targetTileKey: tileKey,
-        },
-      },
-    };
-  }
-
-  // Case C: Clicking a distant hex -> calculate shortest BFS Waypoint Queue!
-  const path = findShortestHexPath(sea, cleared, tileKey, sc.autoUseBlockers);
-  if (path.length === 0) {
-    return {
-      state,
-      error: sc.autoUseBlockers
-        ? 'No valid route to this tile.'
-        : 'Route blocked by Mental Reefs or Fog Banks. Enable "Auto-Use Talismans/Omens" or clear a path.',
-    };
-  }
-
-  return {
-    state: {
-      ...state,
-      soulForging: {
-        ...state.soulForging,
-        spiritCharting: {
-          ...sc,
-          waypointQueue: path,
-          harvestingTileKey: null,
-          harvestingSeaId: null,
-        },
-      },
-      activeAction: {
-        type: 'soulCultivation',
-        subPath: 'spiritCharting',
-        actionId: 'soul_spirit_charting',
-        elapsedMs: 0,
-        targetTileKey: path[0],
-      },
-    },
-    info: `Queued ${path.length}-tile route to ${tile.label}.`,
-  };
-}
-
-export function startSpiritChartingAuto(state: GameState): { state: GameState; error?: string } {
-  const sc = state.soulForging.spiritCharting;
-  const nextTile = findNextAutoSurveyTile(state, sc.activeSeaId);
-  if (nextTile) {
-    return {
-      state: {
-        ...state,
-        soulForging: {
-          ...state.soulForging,
-          spiritCharting: {
-            ...sc,
-            autoSurvey: true,
-            harvestingTileKey: null,
-            harvestingSeaId: null,
-          },
-        },
-        activeAction: {
-          type: 'soulCultivation',
-          subPath: 'spiritCharting',
-          actionId: 'soul_spirit_charting',
-          elapsedMs: 0,
-          targetTileKey: nextTile,
-        },
-      },
-    };
-  }
-
-  // Fallback directly to highest unlocked Soul Lotus!
-  const fallback = findBestUnlockedLotusNode(state);
-  if (fallback) {
-    return {
-      state: {
-        ...state,
-        soulForging: {
-          ...state.soulForging,
-          spiritCharting: {
-            ...sc,
-            activeSeaId: fallback.seaId,
-            harvestingTileKey: fallback.tileKey,
-            harvestingSeaId: fallback.seaId,
-          },
-        },
-        activeAction: {
-          type: 'soulCultivation',
-          subPath: 'spiritCharting',
-          actionId: 'soul_spirit_charting',
-          elapsedMs: 0,
-          targetTileKey: fallback.tileKey,
-        },
-      },
-    };
-  }
-
-  return {
-    state,
-    error: 'No reachable tiles left to survey. Enable Auto-Use Talismans/Omens or switch seas.',
-  };
-}
-
-function tickSpiritCharting(
-  inputState: GameState,
-  deltaMs: number,
-  events: GameEvent[],
-  rng: () => number
-): GameState {
-  let state = inputState;
-  const active = state.activeAction;
-  if (active.type !== 'soulCultivation' || active.subPath !== 'spiritCharting') return state;
-
-  let elapsed = active.elapsedMs + deltaMs;
-  let targetKey = active.targetTileKey ?? '';
-  let guard = 0;
-
-  while (guard < 60) {
-    guard++;
-    const sc = state.soulForging.spiritCharting;
-    const sfBonuses = getSoulForgingGlobalBonuses(state);
-    const xpMult = getSoulXpMultiplier(state);
-    const speedMult = getSoulSpeedMultiplier(state, sfBonuses.surveySpeedPct);
-
-    // 1. Repeatable Node Farming (Soul Lotus / Sunken Echo)
-    if (sc.harvestingTileKey && sc.harvestingSeaId) {
-      const hSea = SOUL_SEAS[sc.harvestingSeaId];
-      const hTile = hSea.tileMap[sc.harvestingTileKey];
-      if (!hTile) return { ...state, activeAction: { type: 'idle' } };
-      const dur = Math.max(900, Math.round(hSea.lotusHarvestMs * speedMult));
-      if (elapsed < dur) break;
-      elapsed -= dur;
-
-      const xpGain = Math.round(hSea.lotusXp * xpMult);
-      const maxSlots = getMaxInventorySlots(state);
-      let nextInv = state.inventory;
-      const nextObtained = { ...state.stats.itemsObtained };
-
-      if (hTile.terrain === 'soul_lotus') {
-        const dropItemId = rng() < 0.72 ? 'mat_soul_lotus_petal' : 'mat_soul_shard';
-        const added = addItemToInventory(nextInv, dropItemId, 1, maxSlots);
-        if (added.added) {
-          nextInv = added.inventory;
-          nextObtained[dropItemId] = (nextObtained[dropItemId] ?? 0) + 1;
-        }
-      } else {
-        // Sunken Echo harvest: chance for Divination Omen, Soul Shards, or bonus XP!
-        const roll = rng();
-        if (roll < 0.14) {
-          const omenId =
-            hSea.tier === 3
-              ? 'bt_omen_destiny_compass'
-              : hSea.tier === 2
-                ? 'bt_omen_celestial_chart'
-                : 'bt_omen_star_scroll';
-          const added = addItemToInventory(nextInv, omenId, 1, maxSlots);
-          if (added.added) {
-            nextInv = added.inventory;
-            nextObtained[omenId] = (nextObtained[omenId] ?? 0) + 1;
-          }
-        } else {
-          const added = addItemToInventory(nextInv, 'mat_soul_shard', hSea.tier, maxSlots);
-          if (added.added) {
-            nextInv = added.inventory;
-            nextObtained['mat_soul_shard'] = (nextObtained['mat_soul_shard'] ?? 0) + hSea.tier;
-          }
-        }
-      }
-
-      state = {
-        ...state,
-        inventory: nextInv,
-        soulForging: {
-          ...state.soulForging,
-          spiritCharting: {
-            ...sc,
-            totalNodeHarvests: sc.totalNodeHarvests + 1,
-          },
-        },
-        stats: {
-          ...state.stats,
-          totalActionsCompleted: state.stats.totalActionsCompleted + 1,
-          itemsObtained: nextObtained,
-          skillActionTotals: {
-            ...state.stats.skillActionTotals,
-            soulCultivation: (state.stats.skillActionTotals.soulCultivation ?? 0) + 1,
-          },
-          actionCompletions: {
-            ...state.stats.actionCompletions,
-            soul_spirit_charting: (state.stats.actionCompletions['soul_spirit_charting'] ?? 0) + 1,
-          },
-        },
-      };
-      state = awardSubPathXp(state, 'spiritCharting', xpGain, events);
-      targetKey = sc.harvestingTileKey;
-      continue;
-    }
-
-    // 2. Surveying Fogged Hex
-    const seaId = sc.activeSeaId;
-    const sea = SOUL_SEAS[seaId];
-    const clearedSet = new Set(sc.clearedTilesBySea[seaId] ?? ['0,0']);
-
-    if (!targetKey || clearedSet.has(targetKey) || !sea.tileMap[targetKey]) {
-      const next = sc.autoSurvey || sc.waypointQueue.length > 0
-        ? findNextAutoSurveyTile(state, seaId)
-        : null;
-      if (next) {
-        targetKey = next;
-      } else {
-        // Auto-Fallback to highest-tier unlocked Soul Lotus when Auto-Survey runs out of reachable tiles!
-        if (sc.autoSurvey) {
-          const fallback = findBestUnlockedLotusNode(state);
-          if (fallback) {
-            state = {
-              ...state,
-              soulForging: {
-                ...state.soulForging,
-                spiritCharting: {
-                  ...sc,
-                  activeSeaId: fallback.seaId,
-                  waypointQueue: [],
-                  harvestingTileKey: fallback.tileKey,
-                  harvestingSeaId: fallback.seaId,
-                },
-              },
-            };
-            targetKey = fallback.tileKey;
-            events.push({
-              id: `chart-fallback-${Date.now()}-${Math.random()}`,
-              kind: 'info',
-              title: 'Spirit Charting Auto-Fallback',
-              detail: `No reachable fogged tiles left - harvesting ${SOUL_SEAS[fallback.seaId].tileMap[fallback.tileKey]?.label ?? 'Soul Lotus'}.`,
-            });
-            continue;
-          }
-        }
-        return { ...state, activeAction: { type: 'idle' } };
-      }
-    }
-
-    const tile = sea.tileMap[targetKey];
-    if (!tile) return { ...state, activeAction: { type: 'idle' } };
-
-    // Verify blocker item availability before completing survey
-    let consumedBlockerId: string | null = null;
-    if (tile.blockerKind) {
-      consumedBlockerId = findBlockerItemInInventory(state.inventory, tile.blockerKind);
-      if (!consumedBlockerId) {
-        events.push({
-          id: `chart-blocked-${Date.now()}-${Math.random()}`,
-          kind: 'warning',
-          title: `Blocked by ${tile.label}`,
-          detail:
-            tile.blockerKind === 'talisman'
-              ? 'Out of Talismans to clear Mental Reef.'
-              : 'Out of Divination Omens/Ward Talismans to disperse Fog Bank.',
-        });
-        return { ...state, activeAction: { type: 'idle' } };
-      }
-    }
-
-    const durMs = Math.max(850, Math.round(tile.surveyMs * speedMult));
-    if (elapsed < durMs) break;
-    elapsed -= durMs;
-
-    let nextInv = consumedBlockerId
-      ? removeItemFromInventory(state.inventory, consumedBlockerId, 1)
-      : state.inventory;
-    const nextObtained = { ...state.stats.itemsObtained };
-    const maxSlots = getMaxInventorySlots(state);
-
-    clearedSet.add(targetKey);
-    let totalXpGain = Math.round(tile.baseXp * xpMult);
-    const nextClaimedSteles = [...sc.claimedSteles];
-
-    // POI Discovery Triggers!
-    if (tile.terrain === 'dao_stele' && tile.steleId && !nextClaimedSteles.includes(tile.steleId)) {
-      const stele = DAO_STELES[tile.steleId];
-      if (stele) {
-        nextClaimedSteles.push(tile.steleId);
-        totalXpGain += Math.round(stele.burstXp * xpMult);
-        events.push({
-          id: `stele-${stele.id}-${Date.now()}`,
-          kind: 'breakthrough',
-          title: `Discovered ${stele.name}!`,
-          detail: `Permanent Passive: ${stele.summary}`,
-        });
-      }
-    } else if (tile.terrain === 'sea_beacon') {
-      // Instantly reveal & clear a 2-hex radius of non-blocker water tiles!
-      let revealedCount = 0;
-      for (const other of sea.tiles) {
-        if (clearedSet.has(other.key)) continue;
-        if (other.blockerKind || other.terrain === 'maelstrom') continue;
-        if (getHexDistance(tile.q, tile.r, other.q, other.r) <= 2) {
-          clearedSet.add(other.key);
-          revealedCount++;
-          if (other.terrain === 'dao_stele' && other.steleId && !nextClaimedSteles.includes(other.steleId)) {
-            const st = DAO_STELES[other.steleId];
-            if (st) {
-              nextClaimedSteles.push(other.steleId);
-              totalXpGain += Math.round(st.burstXp * xpMult);
-            }
-          }
-        }
-      }
-      events.push({
-        id: `beacon-${tile.key}-${Date.now()}`,
-        kind: 'info',
-        title: `Lit ${tile.label}!`,
-        detail: `Dispersed fog across ${revealedCount} surrounding tiles!`,
-      });
-    } else if (tile.terrain === 'sunken_echo') {
-      const omenId =
-        sea.tier === 3
-          ? 'bt_omen_destiny_compass'
-          : sea.tier === 2
-            ? 'bt_omen_celestial_chart'
-            : 'bt_omen_star_scroll';
-      const rewardId = rng() < 0.35 ? omenId : 'mat_soul_shard';
-      const rewardQty = rewardId === 'mat_soul_shard' ? sea.tier * 2 : 1;
-      const added = addItemToInventory(nextInv, rewardId, rewardQty, maxSlots);
-      if (added.added) {
-        nextInv = added.inventory;
-        nextObtained[rewardId] = (nextObtained[rewardId] ?? 0) + rewardQty;
-      }
-      events.push({
-        id: `echo-${tile.key}-${Date.now()}`,
-        kind: 'rare_drop',
-        title: `Uncovered ${tile.label}!`,
-        detail: `Recovered ${rewardQty}x ${ITEMS[rewardId]?.name ?? rewardId}.`,
-      });
-    } else if (tile.terrain === 'soul_lotus') {
-      const added = addItemToInventory(nextInv, 'mat_soul_lotus_petal', 2, maxSlots);
-      if (added.added) {
-        nextInv = added.inventory;
-        nextObtained['mat_soul_lotus_petal'] = (nextObtained['mat_soul_lotus_petal'] ?? 0) + 2;
-      }
-    }
-
-    const nextClearedArr = Array.from(clearedSet);
-    const nextCompletedSeas = [...sc.completedSeas];
-    if (nextClearedArr.length >= sea.tiles.length && !nextCompletedSeas.includes(seaId)) {
-      nextCompletedSeas.push(seaId);
-      events.push({
-        id: `sea-100-${seaId}-${Date.now()}`,
-        kind: 'breakthrough',
-        title: `100% Chart Mastery: ${sea.name}!`,
-        detail: `Permanent Bonus: ${sea.completionBonusText}`,
-      });
-    }
-
-    const nextQueue = sc.waypointQueue.filter((k) => !clearedSet.has(k));
-
-    state = {
-      ...state,
-      inventory: nextInv,
-      soulForging: {
-        ...state.soulForging,
-        spiritCharting: {
-          ...sc,
-          clearedTilesBySea: {
-            ...sc.clearedTilesBySea,
-            [seaId]: nextClearedArr,
-          },
-          claimedSteles: nextClaimedSteles,
-          completedSeas: nextCompletedSeas,
-          waypointQueue: nextQueue,
-          totalTilesSurveyed: sc.totalTilesSurveyed + 1,
-        },
-      },
-      stats: {
-        ...state.stats,
-        totalActionsCompleted: state.stats.totalActionsCompleted + 1,
-        itemsObtained: nextObtained,
-        skillActionTotals: {
-          ...state.stats.skillActionTotals,
-          soulCultivation: (state.stats.skillActionTotals.soulCultivation ?? 0) + 1,
-        },
-        actionCompletions: {
-          ...state.stats.actionCompletions,
-          soul_spirit_charting: (state.stats.actionCompletions['soul_spirit_charting'] ?? 0) + 1,
-        },
-      },
-    };
-    state = awardSubPathXp(state, 'spiritCharting', totalXpGain, events);
-
-    // Pick next tile if queued or auto-survey is enabled
-    if (nextQueue.length > 0 || sc.autoSurvey) {
-      const next = findNextAutoSurveyTile(state, seaId);
-      if (next) {
-        targetKey = next;
-      } else {
-        targetKey = '';
-      }
+function award(state: GameState, xp: number, interval: number, items: string[], events: GameEvent[]) {
+  if (state.activeAction.type !== 'soulCultivation') return;
+  const sf = state.soulForging;
+  const gain = cappedSoulXp(state, xp);
+  state.skills = awardSkillAndMasteryXp(state, 'soulCultivation', state.activeAction.subPath, gain, interval, events);
+  state.inventory = consumeSkillConsumableCharge(state, 'soulCultivation', state.inventory);
+  state.paths = advanceSoulPath(state.paths, getTotalSoulForgingLevel(state));
+  const obtained = { ...state.stats.itemsObtained };
+  const rewards: string[] = [];
+  const slots = getMaxInventorySlots(state);
+  for (const id of items) {
+    const item = ITEMS[id];
+    if (item.mindScripture) {
+      if (sf.scriptures.includes(id)) continue;
+      sf.scriptures = [...sf.scriptures, id];
+      notify(events, `Discovered ${item.name}`, 'rare_drop');
+    } else if (SOUL_KEYS.includes(id)) {
+      if (obtained[id]) continue;
+      notify(events, `${item.name} • Secret realm unlocked`, 'rare_drop');
     } else {
-      return { ...state, activeAction: { type: 'idle' } };
-    }
-  }
-
-  return {
-    ...state,
-    activeAction: {
-      type: 'soulCultivation',
-      subPath: 'spiritCharting',
-      actionId: 'soul_spirit_charting',
-      elapsedMs: elapsed,
-      targetTileKey: targetKey || undefined,
-    },
-  };
-}
-
-// =========================================================================
-// PATH 3: WILL TEMPERING ACTIONS & TICK LOGIC
-// =========================================================================
-export function isWillTierUnlocked(state: GameState, tierId: WillTemperingTierId): boolean {
-  const tier = WILL_TEMPERING_TIERS[tierId];
-  if (!isWorldRealmUnlocked(state.worldRealm, tier.worldRealm)) return false;
-  const willLv = getSoulSubPathLevel(state.soulForging.willTempering.xp, state.worldRealm);
-  return willLv >= tier.minLevel;
-}
-
-export function setWillTemperingTier(state: GameState, tierId: WillTemperingTierId): GameState {
-  if (!isWillTierUnlocked(state, tierId)) return state;
-  const wt = state.soulForging.willTempering;
-  const tier = WILL_TEMPERING_TIERS[tierId];
-  return {
-    ...state,
-    soulForging: {
-      ...state.soulForging,
-      willTempering: {
-        ...wt,
-        activeTier: tierId,
-        resonanceStreak: 0,
-        pressure: Math.min(tier.sweetMax - 4, Math.max(20, wt.pressure)),
-      },
-    },
-  };
-}
-
-export function setWillTemperingStance(state: GameState, stance: WillStanceId): GameState {
-  return {
-    ...state,
-    soulForging: {
-      ...state.soulForging,
-      willTempering: {
-        ...state.soulForging.willTempering,
-        stance,
-      },
-    },
-  };
-}
-
-export function startWillTempering(state: GameState): GameState {
-  const wt = state.soulForging.willTempering;
-  const tierId = isWillTierUnlocked(state, wt.activeTier) ? wt.activeTier : 'mortal_will';
-  return {
-    ...state,
-    soulForging: {
-      ...state.soulForging,
-      willTempering: {
-        ...wt,
-        activeTier: tierId,
-      },
-    },
-    activeAction: {
-      type: 'soulCultivation',
-      subPath: 'willTempering',
-      actionId: 'soul_will_tempering',
-      elapsedMs: 0,
-    },
-  };
-}
-
-function tickWillTempering(
-  inputState: GameState,
-  deltaMs: number,
-  events: GameEvent[],
-  rng: () => number
-): GameState {
-  let state = inputState;
-  const active = state.activeAction;
-  if (active.type !== 'soulCultivation' || active.subPath !== 'willTempering') return state;
-
-  let wt = { ...state.soulForging.willTempering };
-  const tier = WILL_TEMPERING_TIERS[wt.activeTier] ?? WILL_TEMPERING_TIERS.mortal_will;
-  const dtSec = deltaMs / 1000;
-
-  // Decay visual feedback flashes
-  wt.overheatFlashMs = Math.max(0, wt.overheatFlashMs - deltaMs);
-  wt.lastSpikeMs = Math.max(0, wt.lastSpikeMs - deltaMs);
-
-  // Smooth continuous needle motion based on active stance
-  if (wt.stance === 'exert') {
-    wt.pressure += tier.exertRatePerSec * dtSec;
-  } else if (wt.stance === 'calm') {
-    wt.pressure -= tier.calmRatePerSec * dtSec;
-  } else {
-    // Center: Safe AFK fallback gently balancing just below/around the safe lower edge (never overheats!)
-    const safeTarget = tier.sweetMin - 6;
-    const diff = safeTarget - wt.pressure;
-    const step = Math.sign(diff) * Math.min(Math.abs(diff), tier.centerDriftPerSec * dtSec);
-    wt.pressure += step;
-  }
-  wt.pressure = Math.max(0, Math.min(100, wt.pressure));
-
-  // Check continuous overheat
-  if (wt.pressure >= 100) {
-    wt.pressure = 0;
-    wt.resonanceStreak = 0;
-    wt.overheatFlashMs = 1800;
-    wt.totalOverheats += 1;
-    events.push({
-      id: `will-overheat-${Date.now()}-${Math.random()}`,
-      kind: 'warning',
-      title: 'Will Tempering Overheated!',
-      detail: 'Mental Pressure reached 100 - Focus shattered and streak reset.',
-    });
-  }
-
-  let elapsed = active.elapsedMs + deltaMs;
-  const tickDur = Math.max(450, Math.round(tier.tickMs * getSoulSpeedMultiplier(state)));
-  const xpMult = getSoulXpMultiplier(state);
-  const mentalRes = getPlayerCombatStats(state).mentalResistance;
-  let guard = 0;
-
-  while (elapsed >= tickDur && guard < 80) {
-    elapsed -= tickDur;
-    guard++;
-
-    // Tier 2 & 3 occasional Impurity Spikes (when not in safe Center stance)
-    if (tier.spikeChancePerTick > 0 && wt.stance !== 'center' && rng() < tier.spikeChancePerTick) {
-      const spikeResFactor = Math.max(0.55, 1 - mentalRes * 0.002);
-      const spikeAmt =
-        (tier.spikeMin + rng() * (tier.spikeMax - tier.spikeMin)) * spikeResFactor;
-      wt.pressure = Math.min(100, wt.pressure + spikeAmt);
-      wt.lastSpikeMs = 1200;
-      if (wt.pressure >= 100) {
-        wt.pressure = 0;
-        wt.resonanceStreak = 0;
-        wt.overheatFlashMs = 1800;
-        wt.totalOverheats += 1;
-        events.push({
-          id: `will-spike-overheat-${Date.now()}-${Math.random()}`,
-          kind: 'warning',
-          title: 'Impurity Spike Overheat!',
-          detail: 'A sudden heat surge shattered your focus.',
-        });
+      const result = addItemToInventory(state.inventory, id, 1, slots);
+      if (!result.added) {
+        notify(events, `Spatial Ring full: missed ${item.name}.`, 'warning');
         continue;
       }
+      state.inventory = result.inventory;
     }
-
-    const inSweetSpot = wt.pressure >= tier.sweetMin && wt.pressure <= tier.sweetMax;
-    const stanceFactor = WILL_STANCE_META[wt.stance].xpFactor;
-    let sweetMult = 1;
-
-    if (inSweetSpot) {
-      wt.totalSweetSpotTicks += 1;
-      if (tier.tier === 3) {
-        wt.resonanceStreak = Math.min(20, wt.resonanceStreak + 1);
-        const streakBonus = Math.min(
-          tier.maxResonanceMult - tier.sweetSpotMult,
-          wt.resonanceStreak * 0.05
-        );
-        sweetMult = tier.sweetSpotMult + streakBonus;
-      } else {
-        wt.resonanceStreak += 1;
-        sweetMult = tier.sweetSpotMult;
-      }
-
-      // Chance per Sweet Spot tick to condense craftable Will Crystals or Soul Shards
-      if (rng() < tier.condenseChancePerSweetTick) {
-        const dropId = rng() < 0.65 ? 'mat_will_crystal' : 'mat_soul_shard';
-        const added = addItemToInventory(state.inventory, dropId, 1, getMaxInventorySlots(state));
-        if (added.added) {
-          wt.totalMaterialsCondensed += 1;
-          state = {
-            ...state,
-            inventory: added.inventory,
-            stats: {
-              ...state.stats,
-              itemsObtained: {
-                ...state.stats.itemsObtained,
-                [dropId]: (state.stats.itemsObtained[dropId] ?? 0) + 1,
-              },
-            },
-          };
-        }
-      }
-    } else {
-      wt.resonanceStreak = 0;
-    }
-
-    const tickXp = Math.max(1, Math.round(tier.baseXpPerTick * stanceFactor * sweetMult * xpMult));
-    state = {
-      ...state,
-      soulForging: {
-        ...state.soulForging,
-        willTempering: { ...wt },
-      },
-      stats: {
-        ...state.stats,
-        totalActionsCompleted: state.stats.totalActionsCompleted + 1,
-        skillActionTotals: {
-          ...state.stats.skillActionTotals,
-          soulCultivation: (state.stats.skillActionTotals.soulCultivation ?? 0) + 1,
-        },
-        actionCompletions: {
-          ...state.stats.actionCompletions,
-          soul_will_tempering: (state.stats.actionCompletions['soul_will_tempering'] ?? 0) + 1,
-        },
-      },
-    };
-    state = awardSubPathXp(state, 'willTempering', tickXp, events);
-    wt = { ...state.soulForging.willTempering };
+    obtained[id] = (obtained[id] ?? 0) + 1;
+    rewards.push(item.name);
   }
-
-  return {
-    ...state,
-    soulForging: {
-      ...state.soulForging,
-      willTempering: wt,
-    },
-    activeAction: {
-      type: 'soulCultivation',
-      subPath: 'willTempering',
-      actionId: 'soul_will_tempering',
-      elapsedMs: elapsed,
-    },
-  };
+  const totals = state.stats.skillActionTotals;
+  const path = state.activeAction.subPath;
+  state.stats = { ...state.stats, itemsObtained: obtained, totalActionsCompleted: state.stats.totalActionsCompleted + 1,
+    actionCompletions: { ...state.stats.actionCompletions, [path]: (state.stats.actionCompletions[path] ?? 0) + 1 },
+    skillActionTotals: { ...totals, soulCultivation: (totals.soulCultivation ?? 0) + 1 } };
+  sf.lastReward = [`+${gain} XP`, ...rewards].join(' • ');
 }
 
-// =========================================================================
-// UNIFIED TICK DISPATCHER FOR SOUL FORGING
-// =========================================================================
-export function tickSoulForging(
-  state: GameState,
-  deltaMs: number,
-  events: GameEvent[],
-  rng: () => number
-): GameState {
-  if (state.activeAction.type !== 'soulCultivation') return state;
-  switch (state.activeAction.subPath) {
-    case 'innerAbyss':
-      return tickInnerAbyss(state, deltaMs, events, rng);
-    case 'spiritCharting':
-      return tickSpiritCharting(state, deltaMs, events, rng);
-    case 'willTempering':
-      return tickWillTempering(state, deltaMs, events, rng);
-    default:
-      return { ...state, activeAction: { type: 'idle' } };
+function clearLayer(state: GameState, stats: SoulStats, events: GameEvent[], rng: () => number) {
+  const a = state.soulForging.innerAbyss;
+  const { tier, boss } = abyssEncounter(a);
+  const layer = a.currentLayer;
+  const first = layer > a.highestLayerCleared;
+  a.highestLayerCleared = Math.max(a.highestLayerCleared, layer);
+  a.kills++;
+  const items = ['demon_core', 'mat_soul_shard'];
+  if (boss || rng() < .32) items.push(SOUL_ESSENCES[tier], 'mat_will_crystal');
+  if (first || boss || rng() < .24) items.push(`soul_blueprint_${blueprintTier(layer)}`);
+  if (boss) items.push(SOUL_KEYS[tier], SCRIPTURES[tier * 2 + 1].id);
+  else if (tier > 0 && rng() < .04) items.push(tier === 1 ? 'mind_ward' : 'mind_avatar');
+  const xp = [40, 450, 2600][tier] * (boss ? 6 : 1 + ((layer - 1) % 11) * .14);
+  award(state, xp * stats.xp, stats.lashMs, items, events);
+  if (boss && first) notify(events, layer === 33 ? 'Inner Abyss conquered!' : `Layer ${layer + 1} checkpoint unlocked.`);
+  if (a.mode === 'push' && (layer === 33 || abyssRequirement(state, layer + 1))) {
+    state.activeAction = { type: 'idle' };
+    a.lastHit = `Layer ${layer} cleared.`;
+    return;
   }
+  beginEncounter(a, a.mode === 'farm' ? layer : layer + 1, rng);
+}
+
+function finishCast(a: InnerAbyssState) {
+  a.castMs = a.attacks = a.attackMs = 0;
+  a.castIndex++;
+}
+
+export function deflectDamage(stats: SoulStats, attack: MentalAttack) {
+  return Math.round(stats.lash * stats.reflect * (attack.effect === 'collapse' ? 6 : 2));
+}
+
+function strikeDemon(a: InnerAbyssState, source: Exclude<AbyssStrike['source'], 'incoming'>, damage: number) {
+  a.hp = Math.max(0, a.hp - damage);
+  a.lastStrike = { id: (a.lastStrike?.id ?? 0) + 1, source, damage };
+  return damage;
+}
+
+function technique(state: GameState, skill: SoulTechnique, events: GameEvent[], rng: () => number) {
+  if (state.activeAction.type !== 'soulCultivation' || state.activeAction.subPath !== 'innerAbyss') return 'Enter the Inner Abyss first.';
+  const a = state.soulForging.innerAbyss;
+  const stats = getSoulStats(state);
+  if (skill === 'lock') {
+    if (a.lockMs > 0) return 'Mind Lock is cooling down.';
+    if (a.castMs > 0) finishCast(a);
+    a.stunMs = 4000;
+    a.lockMs = stats.lockMs;
+    a.lastHit = 'Mind Lock • stunned for 4s';
+  } else if (skill === 'deflect') {
+    if (a.castMs <= 0) return 'Deflect during a charged attack.';
+    const attack = abyssEncounter(a).skill;
+    const hit = strikeDemon(a, skill, deflectDamage(stats, attack));
+    a.lastHit = `Deflected ${attack.name} • ${hit} reflected`;
+    finishCast(a);
+  } else {
+    if (a.pierceMs > 0) return 'Mind Pierce is cooling down.';
+    const hit = strikeDemon(a, skill, stats.lash * 3);
+    a.pierceMs = 15000;
+    a.lastHit = `Mind Pierce • ${hit} damage`;
+  }
+  if (a.hp <= 0) clearLayer(state, stats, events, rng);
+}
+
+export function soulCommand(input: GameState, command: SoulCommand, rng: () => number = Math.random) {
+  const state = draft(input);
+  const sf = state.soulForging;
+  const a = sf.innerAbyss;
+  const events: GameEvent[] = [];
+  const stats = getSoulStats(state);
+  const running = state.activeAction.type === 'soulCultivation' ? state.activeAction.subPath : null;
+  let error: string | undefined;
+  switch (command.type) {
+    case 'start':
+      if (command.path === running) error = 'Already active.';
+      else error = start(state, command.path, rng);
+      break;
+    case 'technique':
+      error = technique(state, command.skill, events, rng);
+      break;
+    case 'scripture': {
+      const item = ITEMS[command.id];
+      if (!item?.mindScripture || !sf.scriptures.includes(command.id) || stats.level < item.mindScripture.levelReq ||
+          !isWorldRealmUnlocked(state.worldRealm, item.worldRealm)) error = 'Mind Scripture requirements not met.';
+      else sf.equippedScripture = command.id;
+      break;
+    }
+    case 'push':
+    case 'farm': {
+      if (running === 'innerAbyss' || (state.activeAction.type === 'soulCultivation' && state.activeAction.resume === 'innerAbyss')) {
+        error = 'Leave the Abyss or cancel auto-resume before changing route.';
+      }
+      else if (command.type === 'push') {
+        error = abyssRequirement(state, command.checkpoint);
+        a.mode = 'push';
+        a.startingCheckpoint = command.checkpoint;
+      } else {
+        error = command.layer > a.highestLayerCleared ? 'Clear this layer first.' : abyssRequirement(state, command.layer);
+        a.mode = 'farm';
+        a.farmLayer = command.layer;
+      }
+      break;
+    }
+    case 'assign': {
+      const clone = sf.clones[command.clone];
+      const mission = PROJECTION_REALMS.find(m => m.id === command.mission);
+      if (!clone || command.clone >= cloneCount(stats.level)) error = 'Clone not unlocked.';
+      else if (command.mission !== null && !mission) error = 'Unknown projection realm.';
+      else if (mission && missionRequirement(state, mission)) error = missionRequirement(state, mission);
+      else if (clone.mission !== command.mission) {
+        clone.mission = command.mission;
+        clone.elapsedMs = 0;
+        clone.result = '';
+        if (running === 'projection' && !activeMissions(state).length) state.activeAction = { type: 'idle' };
+      }
+      break;
+    }
+    case 'threshold':
+      if (!stats.thresholds.includes(command.value)) error = 'Early meditation threshold not unlocked.';
+      else sf.preferredThreshold = command.value;
+      break;
+    case 'toggle':
+      sf[command.setting] = !sf[command.setting];
+      if (!sf.autoResume && state.activeAction.type === 'soulCultivation' && state.activeAction.resume) {
+        state.activeAction = { ...state.activeAction, resume: undefined };
+      }
+      break;
+    case 'upgrade':
+      if (sf.upgradeLevel >= 10) error = 'Clones fully upgraded.';
+      else if ((state.inventory.demon_core ?? 0) < stats.upgradeCost) error = 'Not enough Demon Cores.';
+      else {
+        sf.upgradeLevel++;
+        state.inventory = removeItemFromInventory(state.inventory, 'demon_core', stats.upgradeCost);
+      }
+  }
+  return { state: error ? input : state, events, error };
+}
+
+function soulActivityTier(state: GameState, path: 'innerAbyss' | 'projection') {
+  return path === 'innerAbyss' ? abyssTier(state.soulForging.innerAbyss.currentLayer)
+    : Math.max(...activeMissions(state).map(({ mission }) => SOUL_REALMS.indexOf(mission.realm)));
+}
+
+export function adminSetSoulDamage(input: GameState, damage: number): GameState {
+  if (!Number.isFinite(damage)) throw new RangeError('Soul Damage must be a finite number.');
+  const state = draft(input);
+  const sf = state.soulForging;
+  const action = state.activeAction;
+  sf.damage = Math.max(0, Math.min(100, Math.round(damage)));
+  if (!sf.damage) {
+    sf.injured = false;
+    if (action.type === 'soulCultivation' && action.subPath === 'meditation') {
+      state.activeAction = { type: 'idle' };
+    }
+  } else if (action.type === 'soulCultivation' && action.subPath !== 'meditation') {
+    checkDamage(state, getSoulStats(state), soulActivityTier(state, action.subPath), []);
+  } else if (sf.damage === 100) {
+    sf.injured = true;
+    if (action.type !== 'soulCultivation') state.activeAction = { type: 'idle' };
+  }
+  return state;
+}
+
+function checkDamage(state: GameState, stats: SoulStats, tier: number, events: GameEvent[]) {
+  const sf = state.soulForging;
+  const action = state.activeAction;
+  if (action.type !== 'soulCultivation' || action.subPath === 'meditation') return;
+  sf.damage = Math.min(100, sf.damage);
+  const injury = sf.damage >= 100;
+  const threshold = !injury && sf.autoThreshold && stats.threshold > 0 && sf.damage >= stats.threshold;
+  if (!injury && !threshold) return;
+  sf.injured = injury;
+  if (action.subPath === 'innerAbyss') {
+    const a = sf.innerAbyss;
+    a.currentLayer = a.mode === 'farm' ? a.farmLayer : a.startingCheckpoint;
+    a.hp = a.castMs = a.stunMs = a.debuffMs = 0;
+    a.lastHit = injury ? 'Soul Injury' : 'Meditation threshold reached';
+  }
+  const resume = sf.autoResume && stats.resumeTier > tier ? action.subPath : undefined;
+  state.activeAction = threshold || resume
+    ? { type: 'soulCultivation', subPath: 'meditation', actionId: 'meditation', elapsedMs: 0, resume }
+    : { type: 'idle' };
+  if (injury) notify(events, resume ? 'Soul Injury • Automatic recovery started.' : SOUL_INJURY_MESSAGE, 'warning');
+}
+
+function enemyHit(state: GameState, stats: SoulStats, rng: () => number) {
+  const sf = state.soulForging;
+  const a = sf.innerAbyss;
+  const { enemy, skill } = abyssEncounter(a);
+  const charged = a.attacks === 3;
+  const raw = charged ? skill.damage : randomInt(enemy.min, enemy.max, rng);
+  const dr = stats.flatDR * (charged && skill.effect === 'pierce' ? .5 : 1);
+  const damage = Math.max(1, Math.round((raw - dr) * (1 - stats.allDR / 100)));
+  sf.damage += damage;
+  a.lastSoulHit = { id: (a.lastSoulHit?.id ?? 0) + 1, source: 'incoming', damage };
+  a.lastHit = `${charged ? skill.name : enemy.name} • +${damage} Soul Damage`;
+  a.attackMs = 0;
+  if (charged) {
+    if (skill.effect === 'siphon') a.hp = Math.min(abyssEncounter(a).maxHp, a.hp + 250);
+    if (skill.effect === 'lockout' || skill.effect === 'slow' || skill.effect === 'accuracy') {
+      if (rng() * 100 >= stats.evade) a.debuffMs = 5000;
+      else a.lastHit += ' • debuff evaded';
+    }
+    finishCast(a);
+  } else if (++a.attacks === 3) {
+    a.castMs = Math.round(skill.ms * (1 + stats.window / 100));
+  }
+}
+
+function project(state: GameState, stats: SoulStats, events: GameEvent[], rng: () => number, remaining: number) {
+  const sf = state.soulForging;
+  const active = activeMissions(state).map(({ clone, mission }) => ({ clone, mission, ...missionPreview(state, mission, stats) }));
+  if (!active.length) {
+    state.activeAction = { type: 'idle' };
+    return 0;
+  }
+  const time = Math.min(remaining, ...active.map(m => m.clone.reformMs || Math.max(0, m.duration - m.clone.elapsedMs)));
+  // Resolve simultaneous arrivals together: several failures can burst past a safe threshold.
+  for (const { clone, mission, duration, chance, reform, failure } of active) {
+    if (clone.reformMs > 0) {
+      clone.reformMs -= time;
+      continue;
+    }
+    clone.elapsedMs += time;
+    if (clone.elapsedMs < duration) continue;
+    clone.elapsedMs = 0;
+    if (rng() * 100 >= chance) {
+      clone.reformMs = reform;
+      clone.result = `Failed • +${failure} damage`;
+      sf.damage += failure;
+      continue;
+    }
+    sf.successes++;
+    if (!sf.completedMissions.includes(mission.id)) sf.completedMissions = [...sf.completedMissions, mission.id];
+    const loot = [...mission.drops];
+    if (rng() < .2) loot.push('mat_soul_lotus_petal');
+    if (mission.realm !== 'mortal' && rng() < .04) loot.push(mission.realm === 'immortal' ? 'mind_tether' : 'mind_avatar');
+    award(state, mission.xp * stats.xp, duration, loot, events);
+    clone.result = sf.lastReward;
+  }
+  checkDamage(state, stats, Math.max(...active.map(m => SOUL_REALMS.indexOf(m.mission.realm))), events);
+  return time;
+}
+
+function fight(state: GameState, stats: SoulStats, events: GameEvent[], rng: () => number, remaining: number) {
+  const a = state.soulForging.innerAbyss;
+  const { enemy, tier } = abyssEncounter(a);
+  const stunned = a.stunMs > 0;
+  const casting = a.castMs > 0;
+  const debuff = a.debuffMs > 0 ? enemy.skills[(a.castIndex + enemy.skills.length - 1) % enemy.skills.length].effect : null;
+  const rate = debuff === 'slow' ? .5 : debuff === 'lockout' ? 0 : 1;
+  const time = Math.min(remaining, a.debuffMs || Infinity, rate ? Math.max(0, stats.lashMs - a.lashMs) / rate : Infinity,
+    stunned ? a.stunMs : casting ? a.castMs : Math.max(0, enemy.interval - a.attackMs));
+  a.lashMs += time * rate;
+  a.debuffMs = Math.max(0, a.debuffMs - time);
+  if (stunned) a.stunMs -= time;
+  else if (casting) a.castMs -= time;
+  else a.attackMs += time;
+  if (a.lashMs >= stats.lashMs) {
+    a.lashMs = 0;
+    if (debuff !== 'accuracy' || rng() >= .4) {
+      strikeDemon(a, 'lash', randomInt(stats.lashMin, stats.lashMax, rng));
+    } else a.lastHit = 'Soul Lash missed';
+    if (a.hp <= 0) {
+      clearLayer(state, stats, events, rng);
+      return time;
+    }
+  }
+  if (!stunned && (casting ? a.castMs <= 0 : a.attackMs >= enemy.interval)) enemyHit(state, stats, rng);
+  checkDamage(state, stats, tier, events);
+  return time;
+}
+
+export function tickSoulForging(input: GameState, deltaMs: number, events: GameEvent[], rng: () => number = Math.random) {
+  const state = draft(input);
+  const sf = state.soulForging;
+  const a = sf.innerAbyss;
+  let remaining = deltaMs;
+  let stats = getSoulStats(state);
+  // Advance to the next event rather than simulating frames. Offline ticks can span many runs.
+  while (remaining > 0 && state.activeAction.type === 'soulCultivation') {
+    const action = state.activeAction;
+    const skills = state.skills;
+    const injured = sf.injured;
+    let time: number;
+    if (action.subPath === 'meditation') {
+      const duration = sf.damage * 1000 / stats.recovery;
+      time = Math.min(remaining, duration);
+      if (time >= duration) {
+        sf.damage = 0;
+        sf.injured = false;
+        state.activeAction = { type: 'idle' };
+        if (action.resume && sf.autoResume) {
+          const tier = soulActivityTier(state, action.resume);
+          if (stats.resumeTier > tier) {
+            const error = start(state, action.resume, rng);
+            if (error) notify(events, error, 'warning');
+          } else notify(events, 'Auto-resume does not cover this realm.', 'warning');
+        }
+      } else sf.damage -= stats.recovery * time / 1000;
+    } else if (sf.injured) {
+      state.activeAction = { type: 'idle' };
+      break;
+    } else if (action.subPath === 'projection') {
+      time = project(state, stats, events, rng, remaining);
+    } else {
+      time = fight(state, stats, events, rng, remaining);
+    }
+    a.lockMs = Math.max(0, a.lockMs - time);
+    a.pierceMs = Math.max(0, a.pierceMs - time);
+    remaining -= time;
+    if (remaining > 0 && (state.skills !== skills || sf.injured !== injured)) stats = getSoulStats(state);
+  }
+  return state;
 }

@@ -20,7 +20,12 @@ import {
 import { CONSTELLATIONS } from '../../data/divination';
 import { formatItemCategory, ITEMS } from '../../data/items';
 import { getItemUsageInfo } from '../../data/itemSources';
-import { getMasteryGuildSummary, MASTERY_RANKS } from '../../data/masteryGuild';
+import {
+  getMasteryBonuses,
+  getMasteryGuildSummary,
+  getMasteryProgress,
+  MASTERY_RANKS,
+} from '../../data/masteryGuild';
 import { COMPANION_BEASTS, FARMING_CROPS, TAMED_BEASTS } from '../../data/passive';
 import { QUESTS } from '../../data/quests';
 import { getMajorRealmGroups, getPathStage, getPathStages, REALMS, WORLD_REALMS } from '../../data/realms';
@@ -30,15 +35,8 @@ import {
   SHOP_CATEGORIES,
   SHOP_UPGRADES,
 } from '../../data/shop';
-import {
-  DAO_STELES,
-  findShortestHexPath,
-  getSoulSubPathCap,
-  getSoulSubPathLevel,
-  getTotalSoulForgingLevel,
-  SOUL_SEAS,
-  soulSubPathXpForLevel,
-} from '../../data/soulForging';
+import { getTotalSoulForgingLevel } from '../../data/soulForging';
+import { SOUL_GEAR_BY_ID } from '../../data/soulGear';
 import { getSpellsBySchool, QI_SPELLS, SPELL_SCHOOLS } from '../../data/spells';
 import { getSlaughterMastersByRealm, SLAUGHTER_MASTERS } from '../../data/slaughter';
 import {
@@ -55,6 +53,7 @@ import {
   adminGrantBreakthroughKit,
   adminSetPathStage,
   adminSetSkillLevel,
+  adminSetSkillMasteryPoints,
   adminSetWorldRealm,
   adminUnlockAllSlotsAndUpgrades,
 } from '../admin';
@@ -93,17 +92,7 @@ import {
   updateRingSettings,
 } from '../ring';
 import { exportSaveString, importSaveString, migrateSaveState } from '../save';
-import {
-  clickSpiritChartingHex,
-  extractInnerAbyss,
-  selectSoulSea,
-  setWillTemperingStance,
-  setWillTemperingTier,
-  startInnerAbyssDelve,
-  startSpiritChartingAuto,
-  startWillTempering,
-  updateInnerAbyssConfig,
-} from '../soulForging';
+import { soulCommand } from '../soulForging';
 import {
   attemptPathBreakthrough,
   attuneDivinationOmen,
@@ -440,11 +429,9 @@ describe('Cultivation Paths, Passive Skills, Divination & v4 -> v5 Save Migratio
     expect(bodyAdv.paths.body.stageIndex).toBeGreaterThan(state.paths.body.stageIndex);
     expect(getPlayerCombatStats(bodyAdv).maxHp).toBeGreaterThan(baseStats.maxHp);
 
-    // Training Soul Forging raises independent sub-path level, total Soul Forging level, Crit Chance & Mental Resistance with zero bottlenecks!
-    let soulState = startWillTempering(bodyAdv);
-    soulState = setWillTemperingStance(soulState, 'exert');
+    let soulState = soulCommand(bodyAdv, { type: 'start', path: 'projection' }).state;
     soulState = tickGameState(soulState, 15_000, () => 0.5).state;
-    expect(getTotalSoulForgingLevel(soulState)).toBeGreaterThanOrEqual(1);
+    expect(getTotalSoulForgingLevel(soulState)).toBeGreaterThan(1);
     expect(getPlayerCombatStats(soulState).critChance).toBeGreaterThan(baseStats.critChance);
     expect(getPlayerCombatStats(soulState).mentalResistance).toBeGreaterThan(baseStats.mentalResistance);
   });
@@ -795,7 +782,7 @@ describe('Cultivation Paths, Passive Skills, Divination & v4 -> v5 Save Migratio
     expect(s.inventory['combat_cons_tiger_brew']).toBe(4);
   });
 
-  it('cultivation paths yield zero item drops and all path equipment drops from Combat', () => {
+  it('keeps Qi and Body item-free and distinguishes forged Soul Gear from combat drops', () => {
     // 1. Running Qi Cultivation and Body Refining yields Essence & XP only - zero item drops!
     for (const [actionId, pathKey] of [
       ['med_azure_cloud', 'cultivation'],
@@ -812,7 +799,7 @@ describe('Cultivation Paths, Passive Skills, Divination & v4 -> v5 Save Migratio
       expect(s.stats.itemsObtained).toEqual(beforeObtained);
     }
 
-    // 2. Every Cultivation / Body / Soul skill gear item drops from at least one Combat monster
+    // 2. Only the new Soul sets are crafted instead of dropped.
     const combatDropIds = new Set(MONSTERS.flatMap((m) => m.drops.map((d) => d.itemId)));
     const pathGearItems = Object.values(ITEMS).filter(
       (it) =>
@@ -824,8 +811,12 @@ describe('Cultivation Paths, Passive Skills, Divination & v4 -> v5 Save Migratio
     expect(pathGearItems.length).toBeGreaterThanOrEqual(10);
 
     for (const item of pathGearItems) {
-      expect(combatDropIds.has(item.id), `${item.id} must drop in Combat`).toBe(true);
       const usage = getItemUsageInfo(item.id);
+      if (SOUL_GEAR_BY_ID[item.id]) {
+        expect(usage.foundIn.some(t => t.skill === 'forging')).toBe(true);
+        continue;
+      }
+      expect(combatDropIds.has(item.id), `${item.id} must drop in Combat`).toBe(true);
       expect(usage.foundIn.some((t) => t.key === 'special:combat')).toBe(true);
       expect(
         usage.foundIn.some(
@@ -1089,6 +1080,7 @@ describe('Cultivation Paths, Passive Skills, Divination & v4 -> v5 Save Migratio
     expect(s.paths.cultivation.stageIndex).toBe(66);
     expect(s.paths.body.stageIndex).toBe(57);
     expect(s.paths.soul.stageIndex).toBe(57);
+    expect(levelFromXp(s.skills.soulCultivation.xp)).toBe(81);
 
     s = adminSetSkillLevel(s, 'all', 99);
     expect(levelFromXp(s.skills.alchemy.xp)).toBe(99);
@@ -1200,6 +1192,35 @@ describe('Cultivation Paths, Passive Skills, Divination & v4 -> v5 Save Migratio
     expect(
       getMasteryGuildSummary(saintState, 'slaughterPath').unlocks.find((u) => u.rank === 'grandmaster')?.fullTitle
     ).toBe('Grandmaster Slaughterer');
+  });
+
+  it('updates mastery bonuses across realm gates without sharing progress between saves', () => {
+    const mortal = adminSetSkillMasteryPoints(createInitialState(), 'soulCultivation', 4);
+    mortal.soulForging.innerAbyss.highestLayerCleared = 16;
+    const immortal = { ...mortal, worldRealm: 'immortal' as const };
+
+    expect(getMasteryProgress(mortal, 'soulCultivation').points).toBe(7);
+    expect(getMasteryBonuses(mortal, 'soulCultivation').mentalResistance).toBeUndefined();
+    const summary = getMasteryGuildSummary(immortal, 'soulCultivation');
+    expect(summary.points).toBe(10);
+    expect(summary.byTier.adept.completedCount).toBe(1);
+    expect(getMasteryBonuses(immortal, 'soulCultivation').mentalResistance).toBe(8);
+    expect(getMasteryBonuses(mortal, 'soulCultivation').mentalResistance).toBeUndefined();
+  });
+
+  it('shares unchanged combat records between attacks without mutating them on a kill', () => {
+    const fighter = adminSetSkillLevel(createInitialState(), 'might', 99);
+    const start = startCombatWithMonster(fighter, 'mob_boar');
+    const waiting = tickGameState(start, 100, () => 0).state;
+    expect(waiting.stats.monsterKills).toBe(start.stats.monsterKills);
+    expect(waiting.stats.itemsObtained).toBe(start.stats.itemsObtained);
+    expect(waiting.paths).toBe(start.paths);
+
+    const after = tickGameState(waiting, 3000, () => 0).state;
+    expect(after.stats.monsterKills.mob_boar).toBe(1);
+    expect(after.stats.itemsObtained.herb_spirit_grass).toBeGreaterThan(0);
+    expect(waiting.stats.monsterKills.mob_boar).toBeUndefined();
+    expect(waiting.stats.itemsObtained.herb_spirit_grass).toBeUndefined();
   });
 
   it('supports Melvor 2 skill-categorized Shop, contextual view mapping, batch purchases & stance XP % breakdowns', () => {
@@ -1890,122 +1911,4 @@ describe('Cultivation Paths, Passive Skills, Divination & v4 -> v5 Save Migratio
     expect(offTick.state.activeAction.type).toBe('idle');
   });
 
-  it('reworks Soul Forging into 3 independent 0-33 paths (Inner Abyss, Spirit Charting, Will Tempering) with realm soft-caps and Mental Resistance', () => {
-    // 1. Identical 0-33 XP curve & Realm Soft-Caps (Mortal 11/33, Immortal 22/66, Divine 33/99)
-    expect(getSoulSubPathCap('mortal')).toBe(11);
-    expect(getSoulSubPathCap('immortal')).toBe(22);
-    expect(getSoulSubPathCap('divine')).toBe(33);
-    expect(getSoulSubPathLevel(soulSubPathXpForLevel(33), 'mortal')).toBe(11);
-    expect(getSoulSubPathLevel(soulSubPathXpForLevel(33), 'immortal')).toBe(22);
-    expect(getSoulSubPathLevel(soulSubPathXpForLevel(33), 'divine')).toBe(33);
-
-    // 2. Path 1: Inner Abyss delves layers, builds unbanked XP/Shards + Instability, auto-extracts at target layer, and auto-extracts before undefeated Boss
-    let ia = createInitialState();
-    ia = updateInnerAbyssConfig(ia, {
-      extractMode: 'layer',
-      targetLayer: 3,
-      autoRestart: false,
-    });
-    ia = startInnerAbyssDelve(ia);
-    // Tick through 2 layers -> unbanked pool accumulates
-    ia = tickGameState(ia, 5_500, () => 0.99).state;
-    expect(ia.soulForging.innerAbyss.unbankedXp).toBeGreaterThan(0);
-    expect(ia.soulForging.innerAbyss.unbankedShards).toBeGreaterThan(0);
-    expect(ia.soulForging.innerAbyss.instabilityPct).toBeGreaterThan(0);
-
-    // Tick through Layer 3 -> Auto-Extracts & banks XP + Soul Shards!
-    const iaDone = tickGameState(ia, 4_000, () => 0.99);
-    expect(iaDone.state.soulForging.innerAbyss.xp).toBeGreaterThan(0);
-    expect(iaDone.state.inventory['mat_soul_shard']).toBeGreaterThan(0);
-    expect(iaDone.state.soulForging.innerAbyss.totalExtractions).toBe(1);
-    expect(iaDone.state.activeAction.type).toBe('idle');
-
-    // Manual extraction banks immediately
-    let iaMan = startInnerAbyssDelve(iaDone.state);
-    iaMan = tickGameState(iaMan, 3_000, () => 0.99).state;
-    const beforeXp = iaMan.soulForging.innerAbyss.xp;
-    iaMan = extractInnerAbyss(iaMan, [], 'Manual Extraction');
-    expect(iaMan.soulForging.innerAbyss.xp).toBeGreaterThan(beforeXp);
-
-    // Default AFK Boss protection: auto-extracts before Layer 11 Boss when autoChallengeBoss is OFF
-    let iaBoss = updateInnerAbyssConfig(createInitialState(), {
-      extractMode: 'layer',
-      targetLayer: 11,
-      autoRestart: false,
-      autoChallengeBoss: false,
-    });
-    iaBoss = startInnerAbyssDelve(iaBoss);
-    iaBoss.soulForging.innerAbyss.currentLayer = 11;
-    iaBoss.soulForging.innerAbyss.unbankedXp = 500;
-    const bossGuard = tickGameState(iaBoss, 500, () => 0.5);
-    expect(bossGuard.state.soulForging.innerAbyss.xp).toBeGreaterThanOrEqual(500);
-    expect(bossGuard.state.soulForging.innerAbyss.bossesDefeated).not.toContain(11);
-
-    // 3. Path 2: Spirit Charting hex BFS Waypoint Queueing, Auto-Survey, Sea Beacon reveal, Dao Stele passives & Auto-Fallback to Soul Lotus
-    const tranquil = SOUL_SEAS.tranquil_shallows;
-    const route = findShortestHexPath(tranquil, new Set(['0,0']), '1,-2', false);
-    expect(route.length).toBe(2);
-    expect(route[route.length - 1]).toBe('1,-2');
-
-    let sc = createInitialState();
-    const clickRes = clickSpiritChartingHex(sc, '1,-2');
-    expect(clickRes.error).toBeUndefined();
-    sc = clickRes.state;
-    expect(sc.soulForging.spiritCharting.waypointQueue.length).toBe(2);
-
-    // Tick enough to survey both tiles along waypoint path -> unlocks Soul Lotus at '1,-2' and gains Spirit Charting XP!
-    sc = tickGameState(sc, 8_000, () => 0.5).state;
-    expect(sc.soulForging.spiritCharting.clearedTilesBySea.tranquil_shallows).toContain('1,-2');
-    expect(sc.soulForging.spiritCharting.xp).toBeGreaterThan(0);
-
-    // Clear all remaining tiles of Tranquil Shallows -> Auto-Survey falls back to a discovered Soul Lotus!
-    sc.soulForging.spiritCharting.clearedTilesBySea.tranquil_shallows = tranquil.tiles.map((t) => t.key);
-    const fbRes = startSpiritChartingAuto(sc);
-    expect(fbRes.error).toBeUndefined();
-    const fbTileKey = fbRes.state.soulForging.spiritCharting.harvestingTileKey!;
-    expect(tranquil.tileMap[fbTileKey]?.terrain).toBe('soul_lotus');
-    const harv = tickGameState(fbRes.state, 4_000, () => 0.1).state;
-    expect(harv.soulForging.spiritCharting.totalNodeHarvests).toBeGreaterThanOrEqual(1);
-    expect(harv.inventory['mat_soul_lotus_petal']).toBeGreaterThanOrEqual(1);
-
-    // Selecting Immortal Sea is blocked in Mortal Realm
-    expect(selectSoulSea(createInitialState(), 'shattered_tides').soulForging.spiritCharting.activeSeaId).toBe(
-      'tranquil_shallows'
-    );
-    expect(Object.keys(DAO_STELES).length).toBeGreaterThanOrEqual(8);
-
-    // 4. Path 3: Will Tempering Sweet Spot (2.5x+ XP & condensed Will Crystals), Center AFK safety & Overheat reset
-    let wt = createInitialState();
-    wt = startWillTempering(wt);
-    wt.soulForging.willTempering.pressure = 65; // inside Mortal Will Sweet Spot (50-80)
-    wt = setWillTemperingStance(wt, 'center');
-    const sweetTick = tickGameState(wt, 1_100, () => 0.01); // triggers condense roll!
-    expect(sweetTick.state.soulForging.willTempering.totalSweetSpotTicks).toBeGreaterThanOrEqual(1);
-    expect(sweetTick.state.soulForging.willTempering.xp).toBeGreaterThan(20);
-    expect(sweetTick.state.inventory['mat_will_crystal']).toBeGreaterThanOrEqual(1);
-
-    // Overheat at 100 Pressure resets gauge to 0 and clears resonance streak
-    let oh = startWillTempering(createInitialState());
-    oh = setWillTemperingStance(oh, 'exert');
-    oh.soulForging.willTempering.pressure = 96;
-    oh.soulForging.willTempering.resonanceStreak = 5;
-    const ohTick = tickGameState(oh, 1_000, () => 0.5);
-    expect(ohTick.state.soulForging.willTempering.pressure).toBe(0);
-    expect(ohTick.state.soulForging.willTempering.resonanceStreak).toBe(0);
-    expect(ohTick.state.soulForging.willTempering.totalOverheats).toBe(1);
-
-    // Tier 3 Heaven-Defying Will unlocks in Divine Realm at Lv 22
-    let divWill = adminSetWorldRealm(createInitialState(), 'divine');
-    divWill.soulForging.willTempering.xp = soulSubPathXpForLevel(22);
-    divWill = setWillTemperingTier(divWill, 'heaven_defying_will');
-    expect(divWill.soulForging.willTempering.activeTier).toBe('heaven_defying_will');
-
-    // 5. Total Soul Forging Level = Inner Abyss + Spirit Charting + Will Tempering & scales Mental Resistance
-    const sumTest = adminSetWorldRealm(createInitialState(), 'divine');
-    sumTest.soulForging.innerAbyss.xp = soulSubPathXpForLevel(10);
-    sumTest.soulForging.spiritCharting.xp = soulSubPathXpForLevel(15);
-    sumTest.soulForging.willTempering.xp = soulSubPathXpForLevel(20);
-    expect(getTotalSoulForgingLevel(sumTest)).toBe(45);
-    expect(getPlayerCombatStats(sumTest).mentalResistance).toBeGreaterThanOrEqual(90);
-  });
 });

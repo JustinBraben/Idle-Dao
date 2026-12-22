@@ -10,6 +10,7 @@ import {
   SKILLS,
 } from '../data/skills';
 import { GameState, OfflineSummary, SkillId } from '../types/game';
+import { hasActivePassiveWork } from './passive';
 import { tickGameState } from './tick';
 
 function getActiveActionLabel(state: GameState): string {
@@ -46,9 +47,7 @@ export function simulateOfflineProgress(
   elapsedSeconds: number,
   rng: () => number = Math.random
 ): { state: GameState; summary: OfflineSummary | null } {
-  const hasActivePassive =
-    initialState.farmingPlots.some((p) => p.unlocked && p.cropId) ||
-    initialState.beastEnclosures.some((b) => b.unlocked && b.beastId);
+  const hasActivePassive = hasActivePassiveWork(initialState);
 
   if (elapsedSeconds < 20 || (initialState.activeAction.type === 'idle' && !hasActivePassive)) {
     return { state: initialState, summary: null };

@@ -17,12 +17,10 @@ import {
 import { ITEMS, RARITY_META } from '../data/items';
 import {
   DAO_PATHS,
-  getMajorRealmGroups,
   getPathStage,
   getPathStages,
   isWorldRealmUnlocked,
   REALM_TIER_COLORS,
-  WORLD_REALM_ORDER,
   WORLD_REALMS,
 } from '../data/realms';
 import {
@@ -39,25 +37,20 @@ import { useGame } from '../state/GameContext';
 import {
   BreakthroughLoadout,
   DaoPathId,
-  WorldRealmId,
 } from '../types/game';
 import { BodyRefiningView } from './BodyRefiningView';
 import { BreakthroughSlotPickerModal } from './BreakthroughSlotPickerModal';
 import { QiMeditationChamber } from './QiMeditationChamber';
+import { RealmRoadmap } from './RealmRoadmap';
 import { SoulForgingView } from './SoulForgingView';
 import { ItemGlyph } from './Icons';
 import { HoveredDropState, ItemHoverTooltip } from './ItemHoverTooltip';
-import { SkillHeader } from './SkillHeader';
 
 interface DaoPathViewProps {
   path: DaoPathId;
 }
 
-const REALMS_SECTION_TITLE: Record<DaoPathId, string> = {
-  cultivation: 'Cultivation Realms',
-  body: 'Body Refining Realms',
-  soul: 'Soul Forging Realms',
-};
+const slotQuantity = new Intl.NumberFormat('en', { notation: 'compact' });
 
 const CULTIVATION_PILL_IDS = [
   'pill_qi_gathering',
@@ -96,17 +89,11 @@ const QiOrSoulPathView: React.FC<DaoPathViewProps> = ({ path }) => {
 
   const prepSlots = state.breakthroughLoadouts?.[path] ?? emptyBreakthroughLoadout();
 
-  const [roadmapPlane, setRoadmapPlane] = useState<WorldRealmId>(state.worldRealm);
-
   useEffect(() => {
     setLastOutcome(null);
     setPickingSlotIndex(null);
     setHoveredPrep(null);
   }, [path]);
-
-  useEffect(() => {
-    setRoadmapPlane(state.worldRealm);
-  }, [state.worldRealm]);
 
   const skillId = PATH_SKILL_BY_PATH[path];
   const skillMeta = SKILLS[skillId];
@@ -142,14 +129,6 @@ const QiOrSoulPathView: React.FC<DaoPathViewProps> = ({ path }) => {
     return (ITEMS[id]?.qiPath ?? 'cultivation') === path;
   });
 
-  const unlockedWorldRealms = WORLD_REALM_ORDER.filter((wid) =>
-    isWorldRealmUnlocked(state.worldRealm, wid)
-  );
-  const effectiveRoadmapPlane = isWorldRealmUnlocked(state.worldRealm, roadmapPlane)
-    ? roadmapPlane
-    : state.worldRealm;
-  const majorRealmGroups = getMajorRealmGroups(path, effectiveRoadmapPlane);
-
   const handleBreakthrough = () => {
     const res = onAttemptPathBreakthrough(path, effectiveSlots);
     setLastOutcome(res);
@@ -170,28 +149,13 @@ const QiOrSoulPathView: React.FC<DaoPathViewProps> = ({ path }) => {
         : 'Mortal';
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <SkillHeader skill={skillId} />
-
+    <div className="m2-qi-path">
       {/* Path Cultivation Stage & Breakthrough Chamber */}
       <div
-        className="panel"
-        style={{
-          borderColor: canBreakthrough ? 'var(--border-gold)' : `${pathMeta.color}44`,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 14,
-        }}
+        className="panel m2-path-progress"
+        style={{ borderColor: canBreakthrough ? 'var(--border-gold)' : `${pathMeta.color}44` }}
       >
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'flex-start',
-            justifyContent: 'space-between',
-            gap: 12,
-          }}
-        >
+        <div className="m2-path-stage">
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <span
@@ -217,15 +181,17 @@ const QiOrSoulPathView: React.FC<DaoPathViewProps> = ({ path }) => {
             <p className="panel-subtitle">{currentStage.flavor}</p>
           </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 5 }}>
+          <div className="m2-path-next">
             {nextStage && (
               <span className="badge" style={{ color: REALM_TIER_COLORS[nextStage.tier] }}>
                 Next <ArrowRight size={11} /> {nextStage.fullTitle}
               </span>
             )}
-            <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-              {pathMeta.bonusSummary}
-            </span>
+            <span className="badge">+{formatNumber(currentStage.bonuses.maxQi ?? 0)} Qi Pool</span>
+            <span className="badge">+{currentStage.bonuses.qiRegen ?? 0} Qi/s</span>
+            {(currentStage.bonuses.qiMightPct ?? 0) > 0 && (
+              <span className="badge gold">+{currentStage.bonuses.qiMightPct}% Qi Might</span>
+            )}
           </div>
         </div>
 
@@ -364,17 +330,8 @@ const QiOrSoulPathView: React.FC<DaoPathViewProps> = ({ path }) => {
                 </div>
               </div>
 
-              {/* Single Row: 8 Compact Equipment-Style Generic Slots (Left) + Success Chance & Break Through Button (Right) */}
-              <div
-                style={{
-                  display: 'flex',
-                  flexWrap: 'wrap',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 12,
-                }}
-              >
-                <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 7 }}>
+              <div className="m2-breakthrough-row">
+                <div className="m2-breakthrough-slots">
                   {slotStatuses.map((slotStatus) => {
                     const idx = slotStatus.index;
                     const equippedId = effectiveSlots[idx];
@@ -395,15 +352,8 @@ const QiOrSoulPathView: React.FC<DaoPathViewProps> = ({ path }) => {
                           data-tooltip-sub={slotStatus.unlockHint}
                           data-tooltip-tone="crimson"
                           style={{
-                            width: 48,
-                            height: 48,
-                            borderRadius: 7,
                             border: '1px solid rgba(251, 113, 133, 0.3)',
                             background: 'rgba(20, 14, 18, 0.72)',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            position: 'relative',
                             cursor: slotStatus.goToShop ? 'pointer' : 'help',
                             opacity: 0.72,
                           }}
@@ -447,9 +397,6 @@ const QiOrSoulPathView: React.FC<DaoPathViewProps> = ({ path }) => {
                           !equippedItem ? 'Empty - Click to slot any Breakthrough Prep item' : undefined
                         }
                         style={{
-                          width: 48,
-                          height: 48,
-                          borderRadius: 7,
                           border: `1.5px solid ${
                             isPicking
                               ? 'var(--gold)'
@@ -461,10 +408,6 @@ const QiOrSoulPathView: React.FC<DaoPathViewProps> = ({ path }) => {
                             ? rar?.bg ?? 'rgba(255,255,255,0.06)'
                             : 'rgba(13, 18, 26, 0.85)',
                           boxShadow: isPicking ? '0 0 0 2px rgba(245, 200, 92, 0.25)' : undefined,
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          position: 'relative',
                           cursor: 'pointer',
                           transition: 'border-color 0.14s ease, transform 0.08s ease',
                         }}
@@ -484,19 +427,8 @@ const QiOrSoulPathView: React.FC<DaoPathViewProps> = ({ path }) => {
                         {equippedItem ? (
                           <>
                             <ItemGlyph icon={equippedItem.icon} size={20} color={rar?.color} />
-                            <span
-                              className="mono"
-                              style={{
-                                position: 'absolute',
-                                bottom: 1,
-                                right: 3,
-                                fontSize: 9,
-                                fontWeight: 700,
-                                color: '#f8fafc',
-                                textShadow: '0 1px 2px #000',
-                              }}
-                            >
-                              {equippedQty}
+                            <span className="mono m2-breakthrough-qty" title={equippedQty.toLocaleString()}>
+                              {slotQuantity.format(equippedQty)}
                             </span>
                           </>
                         ) : (
@@ -507,9 +439,8 @@ const QiOrSoulPathView: React.FC<DaoPathViewProps> = ({ path }) => {
                   })}
                 </div>
 
-                {/* Success Chance & Break Through Button (Right of the 8 Slots!) */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginLeft: 'auto' }}>
-                  <div style={{ textAlign: 'right' }}>
+                <div className="m2-breakthrough-action">
+                  <div>
                     <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
                       {breakdown.hasRerollOmen
                         ? `Roll ${breakdown.totalChance}% • w/ Omen`
@@ -691,168 +622,8 @@ const QiOrSoulPathView: React.FC<DaoPathViewProps> = ({ path }) => {
 
         {/* Grouped 18-Realm Roadmap (Mortal 1-9 / Immortal 10-14 / Divine 15-18) + Quick Pills */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-            <span style={{ fontSize: 12, color: 'var(--text-secondary)', fontWeight: 700 }}>
-              {REALMS_SECTION_TITLE[path]}
-            </span>
-            {unlockedWorldRealms.length > 1 && (
-              <div className="tabs">
-                {unlockedWorldRealms.map((wid) => (
-                  <button
-                    key={wid}
-                    type="button"
-                    className={`tab-btn ${effectiveRoadmapPlane === wid ? 'active' : ''}`}
-                    style={{ fontSize: 11, padding: '3px 9px' }}
-                    onClick={() => setRoadmapPlane(wid)}
-                  >
-                    {WORLD_REALMS[wid].name.split(' ')[0]}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(225px, 1fr))',
-              gap: 7,
-            }}
-          >
-            {majorRealmGroups.map((grp) => {
-              const completed = pathState.stageIndex > grp.endIndex;
-              const isCurrent =
-                pathState.stageIndex >= grp.startIndex && pathState.stageIndex <= grp.endIndex;
-              const activeSub = isCurrent
-                ? grp.stages.find((s) => s.index === pathState.stageIndex)
-                : null;
-              const isLayerRealm = grp.stages.length === 13;
-              const isSingleRealm = grp.stages.length === 1;
-              const layerProgress = completed
-                ? 13
-                : isCurrent
-                  ? pathState.stageIndex - grp.startIndex + 1
-                  : 0;
-
-              return (
-                <div
-                  key={grp.realmName}
-                  style={{
-                    padding: '7px 9px',
-                    borderRadius: 'var(--radius-sm)',
-                    border: `1px solid ${
-                      isCurrent
-                        ? 'var(--border-gold)'
-                        : completed
-                          ? 'rgba(52, 211, 153, 0.35)'
-                          : 'var(--border-subtle)'
-                    }`,
-                    background: isCurrent
-                      ? 'rgba(245, 200, 92, 0.1)'
-                      : completed
-                        ? 'rgba(52, 211, 153, 0.07)'
-                        : 'rgba(10, 14, 21, 0.65)',
-                    opacity: isCurrent || completed ? 1 : 0.64,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 5,
-                  }}
-                >
-                  <div className="meta-row" style={{ gap: 6, alignItems: 'flex-start' }}>
-                    <strong
-                      style={{
-                        fontSize: 11.5,
-                        lineHeight: 1.25,
-                        color: isCurrent
-                          ? 'var(--gold)'
-                          : completed
-                            ? '#6ee7b7'
-                            : 'var(--text-secondary)',
-                      }}
-                      data-tooltip={grp.realmName}
-                    >
-                      {completed ? '✓ ' : isCurrent ? '★ ' : ''}
-                      {grp.realmName}
-                    </strong>
-                    <span
-                      className="mono"
-                      style={{
-                        fontSize: 9.5,
-                        color: isCurrent ? '#fde68a' : 'var(--text-muted)',
-                        whiteSpace: 'nowrap',
-                        flexShrink: 0,
-                      }}
-                    >
-                      {isSingleRealm
-                        ? completed
-                          ? ''
-                          : `${Math.floor(essencePct)}%`
-                        : isLayerRealm
-                          ? `${layerProgress}/13`
-                          : completed
-                            ? 'Peak'
-                            : activeSub
-                              ? activeSub.stageLabel
-                              : '4 stages'}
-                    </span>
-                  </div>
-
-                  {isSingleRealm ? (
-                    <div className="progress-track sm">
-                      <div
-                        className={`progress-fill ${completed ? 'jade' : 'gold'}`}
-                        style={{ width: `${completed ? 100 : essencePct}%` }}
-                      />
-                    </div>
-                  ) : isLayerRealm ? (
-                    <div className="progress-track sm">
-                      <div
-                        className={`progress-fill ${completed ? 'jade' : 'gold'}`}
-                        style={{ width: `${(layerProgress / 13) * 100}%` }}
-                      />
-                    </div>
-                  ) : (
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 3 }}>
-                      {grp.stages.map((st, sIdx) => {
-                        const stDone = pathState.stageIndex > st.index;
-                        const stNow = pathState.stageIndex === st.index;
-                        const shortLbl = ['E', 'M', 'L', 'P'][sIdx] ?? st.stageLabel[0];
-                        return (
-                          <div
-                            key={st.index}
-                            data-tooltip={st.fullTitle}
-                            className="mono"
-                            style={{
-                              fontSize: 9,
-                              fontWeight: 700,
-                              textAlign: 'center',
-                              padding: '1px 0',
-                              borderRadius: 3,
-                              background: stNow
-                                ? 'rgba(245, 200, 92, 0.28)'
-                                : stDone
-                                  ? 'rgba(52, 211, 153, 0.25)'
-                                  : 'rgba(255, 255, 255, 0.05)',
-                              color: stNow
-                                ? '#fde68a'
-                                : stDone
-                                  ? '#6ee7b7'
-                                  : 'var(--text-muted)',
-                              border: stNow
-                                ? '1px solid rgba(245, 200, 92, 0.6)'
-                                : '1px solid transparent',
-                            }}
-                          >
-                            {shortLbl}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+          <RealmRoadmap key={state.worldRealm} path={path} stageIndex={pathState.stageIndex}
+            progressPct={essencePct} initialPlane={state.worldRealm} />
 
           {ownedPathPills.length > 0 && (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', paddingTop: 6, borderTop: '1px solid var(--border-subtle)' }}>

@@ -8,9 +8,12 @@ import {
   WORLD_REALMS,
 } from '../data/realms';
 import { ALL_NON_COMBAT_AND_PATH_SKILLS, SKILL_ORDER } from '../data/skills';
+import { SOUL_KEYS, soulLevelForStage, soulStageIndex } from '../data/soulForging';
+import { SOUL_ITEMS } from '../data/soulGear';
 import {
   DaoPathId,
   GameState,
+  ItemDef,
   SkillId,
   WorldRealmId,
 } from '../types/game';
@@ -18,10 +21,6 @@ import {
   getMasteryPoolCap,
   getPlayerCombatStats,
 } from './modifiers';
-import {
-  getSoulSubPathCap,
-  soulSubPathXpForLevel,
-} from '../data/soulForging';
 import { getActiveQuest } from './quests';
 import { MAX_LEVEL, xpForLevel } from './xp';
 
@@ -59,6 +58,9 @@ export function adminSetWorldRealm(
     completedQuestIds: Array.from(completedSet),
     paths: nextPaths,
   };
+  if (nextPaths.soul.stageIndex !== state.paths.soul.stageIndex) {
+    return adminSetSkillLevel(next, 'soulCultivation', soulLevelForStage(nextPaths.soul.stageIndex));
+  }
   const stats = getPlayerCombatStats(next);
   next.currentHp = stats.maxHp;
   return next;
@@ -92,8 +94,7 @@ export function adminSetPathStage(
     },
   };
   if (path === 'soul') {
-    const equivSoulLv = Math.max(1, Math.min(99, Math.round((clamped / Math.max(1, stages.length - 1)) * 99)));
-    next = adminSetSkillLevel(next, 'soulCultivation', equivSoulLv);
+    next = adminSetSkillLevel(next, 'soulCultivation', soulLevelForStage(clamped));
   }
   const stats = getPlayerCombatStats(next);
   next.currentHp = stats.maxHp;
@@ -102,9 +103,9 @@ export function adminSetPathStage(
 
 export function adminFillPathEssence(
   state: GameState,
-  path?: DaoPathId
+  path?: Exclude<DaoPathId, 'soul'>
 ): GameState {
-  const targets: DaoPathId[] = path ? [path] : ['cultivation', 'body', 'soul'];
+  const targets: DaoPathId[] = path ? [path] : ['cultivation', 'body'];
   const nextPaths = { ...state.paths };
   for (const p of targets) {
     const stage = getPathStage(p, nextPaths[p].stageIndex);
@@ -134,32 +135,13 @@ export function adminSetSkillLevel(
       xp: targetXp,
     };
   }
-  let nextSoulForging = state.soulForging;
-  if (targets.includes('soulCultivation') && state.soulForging) {
-    const cap = getSoulSubPathCap(state.worldRealm);
-    const totalTarget = Math.min(cap * 3, clampedLevel);
-    const baseEach = Math.min(cap, Math.floor(totalTarget / 3));
-    const rem = totalTarget - baseEach * 3;
-    const lvA = Math.min(cap, baseEach + (rem > 0 ? 1 : 0));
-    const lvB = Math.min(cap, baseEach + (rem > 1 ? 1 : 0));
-    const lvC = Math.min(cap, baseEach);
-    nextSoulForging = {
-      ...state.soulForging,
-      innerAbyss: { ...state.soulForging.innerAbyss, xp: soulSubPathXpForLevel(lvA) },
-      spiritCharting: { ...state.soulForging.spiritCharting, xp: soulSubPathXpForLevel(lvB) },
-      willTempering: { ...state.soulForging.willTempering, xp: soulSubPathXpForLevel(lvC) },
-    };
-    nextSkills.soulCultivation = {
-      ...nextSkills.soulCultivation,
-      xp: xpForLevel(Math.max(1, lvA + lvB + lvC)),
-    };
-  }
-
   const next: GameState = {
     ...state,
     skills: nextSkills,
-    soulForging: nextSoulForging,
   };
+  if (targets.includes('soulCultivation')) {
+    next.paths = { ...state.paths, soul: { ...state.paths.soul, stageIndex: soulStageIndex(clampedLevel) } };
+  }
   const stats = getPlayerCombatStats(next);
   next.currentHp = stats.maxHp;
   return next;
@@ -241,17 +223,25 @@ export function adminAddResources(
   };
 }
 
+export function adminItemUnlocked(state: GameState, item: ItemDef): boolean | undefined {
+  if (item.category === 'body_manual') return state.unlockedBodyManuals.includes(item.id);
+  if (item.category === 'qi_manual') return state.unlockedQiManuals.includes(item.id);
+  if (item.mindScripture) return state.soulForging.scriptures.includes(item.id);
+  if (SOUL_KEYS.includes(item.id)) return Boolean(state.stats.itemsObtained[item.id] || state.inventory[item.id]);
+  return undefined;
+}
+
 export function adminSpawnItem(
   state: GameState,
   itemId: string,
   qty: number
 ): GameState {
-  if (!ITEMS[itemId] || qty <= 0) return state;
-  if (ITEMS[itemId].category === 'body_manual') {
-    const prev = state.unlockedBodyManuals ?? [];
-    return {
+  const item = ITEMS[itemId];
+  if (!item || qty <= 0) return state;
+  const unlocked = adminItemUnlocked(state, item);
+  if (unlocked !== undefined) {
+    const next = {
       ...state,
-      unlockedBodyManuals: prev.includes(itemId) ? prev : [...prev, itemId],
       stats: {
         ...state.stats,
         itemsObtained: {
@@ -260,20 +250,17 @@ export function adminSpawnItem(
         },
       },
     };
-  }
-  if (ITEMS[itemId].category === 'qi_manual') {
-    const prev = state.unlockedQiManuals ?? [];
-    return {
-      ...state,
-      unlockedQiManuals: prev.includes(itemId) ? prev : [...prev, itemId],
-      stats: {
-        ...state.stats,
-        itemsObtained: {
-          ...state.stats.itemsObtained,
-          [itemId]: Math.max(1, state.stats.itemsObtained[itemId] ?? 0),
-        },
-      },
-    };
+    if (!unlocked) {
+      if (item.mindScripture) {
+        const soul = state.soulForging;
+        next.soulForging = { ...soul, scriptures: [...soul.scriptures, itemId] };
+      } else if (item.category === 'body_manual') {
+        next.unlockedBodyManuals = [...state.unlockedBodyManuals, itemId];
+      } else if (item.category === 'qi_manual') {
+        next.unlockedQiManuals = [...state.unlockedQiManuals, itemId];
+      }
+    }
+    return next;
   }
   return {
     ...state,
@@ -289,6 +276,23 @@ export function adminSpawnItem(
       },
     },
   };
+}
+
+export const ADMIN_SOUL_ITEM_IDS = new Set([
+  ...Object.keys(SOUL_ITEMS), 'mat_soul_shard', 'mat_will_crystal', 'mat_soul_lotus_petal',
+]);
+
+export function adminGrantSoulKit(
+  state: GameState,
+  category: 'skill_gear' | 'material' | 'mind_scripture'
+): GameState {
+  let next = state;
+  for (const id of ADMIN_SOUL_ITEM_IDS) {
+    if (ITEMS[id].category === category) {
+      next = adminSpawnItem(next, id, category === 'material' ? 50 : 1);
+    }
+  }
+  return next;
 }
 
 const BREAKTHROUGH_KIT_BY_REALM: Record<WorldRealmId, string[]> = {

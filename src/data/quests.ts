@@ -307,7 +307,7 @@ export const QUESTS: QuestDef[] = [
           },
           {
             speaker: 'player',
-            text: 'I will cultivate Still-Lake Mind Visualization until my Soul Sea reflects every trick cleanly.',
+            text: 'I will face the Heart Demons of the Inner Abyss until my Soul Sea reflects every trick cleanly.',
           },
         ],
       },

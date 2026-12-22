@@ -1,8 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowRight,
-  BookOpen,
   Check,
   Clock,
   Crown,
@@ -12,11 +10,9 @@ import {
   RefreshCw,
   Sparkles,
   Square,
-  X,
   Zap,
 } from 'lucide-react';
 import {
-  BODY_MANUAL_IDS,
   BODY_MANUAL_SYNERGY_BONUS_PCT,
   BODY_TRAINING_METHODS,
   getBodyEffectivenessTier,
@@ -26,11 +22,9 @@ import {
 import { ITEMS, RARITY_META } from '../data/items';
 import {
   DAO_PATHS,
-  getMajorRealmGroups,
   getPathStage,
   getPathStages,
   isWorldRealmUnlocked,
-  REALM_TIER_COLORS,
   WORLD_REALM_ORDER,
   WORLD_REALMS,
 } from '../data/realms';
@@ -40,7 +34,6 @@ import {
   getShopBonuses,
   getSkillLevel,
   isAutoSwitchBodyUnlockedForWorldRealm,
-  isBodyManualUnlocked,
 } from '../engine/modifiers';
 import { hasIngredients } from '../engine/state';
 import { formatNumber, formatSecondsDecimal } from '../engine/xp';
@@ -48,7 +41,9 @@ import { useGame } from '../state/GameContext';
 import { WorldRealmId } from '../types/game';
 import { ItemGlyph } from './Icons';
 import { HoveredDropState, ItemHoverTooltip } from './ItemHoverTooltip';
-import { SkillHeader } from './SkillHeader';
+import { ManualPicker } from './ManualPicker';
+import { PathProgressBar, PathStageHeader } from './PathProgress';
+import { RealmRoadmap } from './RealmRoadmap';
 
 const BODY_CULTIVATION_PILL_IDS = ['pill_blood_tempering', 'pill_golden_marrow'];
 
@@ -58,14 +53,11 @@ export const BodyRefiningView: React.FC = () => {
     setActiveView,
     openShop,
     onStartBodyTraining,
-    onEquipBodyManual,
     onToggleAutoSwitchBodyMethod,
     onConsumeQiPill,
   } = useGame();
 
   const [realmFilter, setRealmFilter] = useState<'all' | WorldRealmId>('all');
-  const [roadmapPlane, setRoadmapPlane] = useState<WorldRealmId>(state.worldRealm);
-  const [pickerOpen, setPickerOpen] = useState(false);
   const [hoveredItem, setHoveredItem] = useState<HoveredDropState | null>(null);
 
   const activeMethodId =
@@ -73,10 +65,6 @@ export const BodyRefiningView: React.FC = () => {
   const [selectedMethodId, setSelectedMethodId] = useState<string>(
     activeMethodId ?? BODY_TRAINING_METHODS[0].id
   );
-
-  useEffect(() => {
-    setRoadmapPlane(state.worldRealm);
-  }, [state.worldRealm]);
 
   useEffect(() => {
     if (activeMethodId) {
@@ -100,9 +88,6 @@ export const BodyRefiningView: React.FC = () => {
   const unlockedWorldRealms = WORLD_REALM_ORDER.filter((wid) =>
     isWorldRealmUnlocked(state.worldRealm, wid)
   );
-  const effectiveRoadmapPlane = isWorldRealmUnlocked(state.worldRealm, roadmapPlane)
-    ? roadmapPlane
-    : state.worldRealm;
   const effectiveRealmFilter =
     realmFilter === 'all' || isWorldRealmUnlocked(state.worldRealm, realmFilter)
       ? realmFilter
@@ -126,8 +111,6 @@ export const BodyRefiningView: React.FC = () => {
 
   const equippedManual = getEquippedBodyManual(state);
   const manualMeta = equippedManual?.bodyManual ?? null;
-  const manualRar = equippedManual ? RARITY_META[equippedManual.rarity] : RARITY_META.mortal;
-  const manualPairedMethod = manualMeta ? getBodyTrainingMethod(manualMeta.pairedMethodId) : null;
 
   const mods = getBodyRefiningModifiers(state, selectedMethod);
   const effTier = getBodyEffectivenessTier(mods.effectiveness);
@@ -153,9 +136,7 @@ export const BodyRefiningView: React.FC = () => {
   const canAfford = hasIngredients(state.inventory, selectedMethod.inputs);
   const canStart = planeUnlocked && !levelLocked && !exhausted && canAfford;
 
-  const majorRealmGroups = getMajorRealmGroups('body', effectiveRoadmapPlane);
   const ownedPathPills = BODY_CULTIVATION_PILL_IDS.filter((id) => (state.inventory[id] ?? 0) > 0);
-  const ownedManualCount = BODY_MANUAL_IDS.filter((id) => isBodyManualUnlocked(state, id)).length;
 
   const essPerMin =
     mods.totalBatchMs > 0 ? Math.round((mods.essencePerBatch * 60_000) / mods.totalBatchMs) : 0;
@@ -180,109 +161,30 @@ export const BodyRefiningView: React.FC = () => {
         : 'Mortal';
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <SkillHeader skill="bodyCultivation" />
-
+    <div className="m2-body-path">
       {/* Natural Body Refining Realm Progress (No Bottlenecks, No Advance Button!) */}
-      <div
-        className="panel"
-        style={{
-          borderColor: `${pathMeta.color}44`,
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 14,
-        }}
-      >
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'flex-start',
-            justifyContent: 'space-between',
-            gap: 12,
-          }}
-        >
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <span
-                className="badge"
-                style={{
-                  color: worldDef.color,
-                  borderColor: `${worldDef.color}55`,
-                  background: `${worldDef.color}16`,
-                }}
-              >
-                <Crown size={11} /> {worldDef.name}
-              </span>
-              <span
-                className="badge"
-                style={{ color: pathMeta.color, borderColor: `${pathMeta.color}55` }}
-              >
-                Body Refining Path
-              </span>
-              <span className="badge jade">Natural Advancement</span>
-            </div>
-            <h2 className="serif" style={{ margin: '7px 0 3px', fontSize: 21, color: pathMeta.color }}>
-              {currentStage.fullTitle}
-            </h2>
-            <p className="panel-subtitle">{currentStage.flavor}</p>
-          </div>
+      <div className="panel m2-path-progress m2-natural-path" style={{ borderColor: `${pathMeta.color}44` }}>
+        <PathStageHeader path="body" worldRealm={state.worldRealm} stage={currentStage}>
+          <span className="badge">+{currentStage.bonuses.maxHpMultPct ?? 0}% Max HP</span>
+          <span className="badge">+{formatNumber(currentStage.bonuses.armor ?? 0)} Armor</span>
+          {(currentStage.bonuses.damageReduction ?? 0) > 0 && (
+            <span className="badge jade">+{currentStage.bonuses.damageReduction}% DR</span>
+          )}
+          {(currentStage.bonuses.physicalDamagePct ?? 0) > 0 && (
+            <span className="badge gold">+{currentStage.bonuses.physicalDamagePct}% Phys Dmg</span>
+          )}
+        </PathStageHeader>
+        <PathProgressBar label="Blood Essence Progress" color={pathMeta.color} pct={isMaxStage ? 100 : essencePct}
+          value={isMaxStage ? 'Eternal Apex Reached'
+            : `${formatNumber(pathState.essence)} / ${formatNumber(currentStage.qiRequired)} (${Math.floor(essencePct)}%)`} />
+      </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
-            {nextStage && (
-              <span className="badge" style={{ color: REALM_TIER_COLORS[nextStage.tier] }}>
-                Next <ArrowRight size={11} /> {nextStage.fullTitle}
-              </span>
-            )}
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, justifyContent: 'flex-end' }}>
-              <span className="badge" style={{ fontSize: 10.5 }}>
-                +{currentStage.bonuses.maxHpMultPct ?? 0}% Max HP
-              </span>
-              <span className="badge" style={{ fontSize: 10.5 }}>
-                +{formatNumber(currentStage.bonuses.armor ?? 0)} Armor
-              </span>
-              {(currentStage.bonuses.damageReduction ?? 0) > 0 && (
-                <span className="badge jade" style={{ fontSize: 10.5 }}>
-                  +{currentStage.bonuses.damageReduction}% DR
-                </span>
-              )}
-              {(currentStage.bonuses.physicalDamagePct ?? 0) > 0 && (
-                <span className="badge gold" style={{ fontSize: 10.5 }}>
-                  +{currentStage.bonuses.physicalDamagePct}% Phys Dmg
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Blood Essence Natural Progression Bar */}
-        <div>
-          <div className="meta-row" style={{ marginBottom: 5 }}>
-            <span style={{ fontWeight: 600, fontSize: 12.5 }}>
-              Blood Essence Progress
-            </span>
-            <span className="mono" style={{ color: pathMeta.color, fontWeight: 600 }}>
-              {isMaxStage
-                ? 'Eternal Apex Reached'
-                : `${formatNumber(pathState.essence)} / ${formatNumber(currentStage.qiRequired)} (${Math.floor(essencePct)}%)`}
-            </span>
-          </div>
-          <div className="progress-track lg">
-            <div
-              className="progress-fill"
-              style={{
-                width: `${isMaxStage ? 100 : essencePct}%`,
-                background: `linear-gradient(90deg, ${pathMeta.color}88, ${pathMeta.color})`,
-              }}
-            />
-          </div>
-        </div>
-
+      <div className="panel m2-body-roadmap">
         {/* Plane Ascension Gate (only shown at peak of Mortal/Immortal plane prior to ascending) */}
         {!isMaxStage && nextStage && blockedByPlaneAscension && (
           <div
             style={{
-              padding: 13,
+              padding: '8px 10px',
               borderRadius: 'var(--radius-md)',
               border: '1px solid var(--border-gold)',
               background: 'rgba(245, 200, 92, 0.08)',
@@ -293,7 +195,7 @@ export const BodyRefiningView: React.FC = () => {
               gap: 12,
             }}
           >
-            <div style={{ maxWidth: 640 }}>
+            <div style={{ flex: '1 1 300px' }}>
               <strong className="serif" style={{ color: 'var(--gold)', fontSize: 14.5 }}>
                 Plane Ascension Required: {WORLD_REALMS[nextStage.worldRealm].name}
               </strong>
@@ -317,173 +219,11 @@ export const BodyRefiningView: React.FC = () => {
 
         {/* Body Refining Realms Roadmap */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 8,
-            }}
-          >
-            <span style={{ fontSize: 12, color: 'var(--text-secondary)', fontWeight: 700 }}>
-              Body Refining Realms
-            </span>
-            {unlockedWorldRealms.length > 1 && (
-              <div className="tabs">
-                {unlockedWorldRealms.map((wid) => (
-                  <button
-                    key={wid}
-                    type="button"
-                    className={`tab-btn ${effectiveRoadmapPlane === wid ? 'active' : ''}`}
-                    style={{ fontSize: 11, padding: '3px 9px' }}
-                    onClick={() => setRoadmapPlane(wid)}
-                  >
-                    {WORLD_REALMS[wid].name.split(' ')[0]}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(225px, 1fr))',
-              gap: 7,
-            }}
-          >
-            {majorRealmGroups.map((grp) => {
-              const completed = pathState.stageIndex > grp.endIndex;
-              const isCurrent =
-                pathState.stageIndex >= grp.startIndex && pathState.stageIndex <= grp.endIndex;
-              const activeSub = isCurrent
-                ? grp.stages.find((s) => s.index === pathState.stageIndex)
-                : null;
-              const isSingleRealm = grp.stages.length === 1;
-
-              return (
-                <div
-                  key={grp.realmName}
-                  style={{
-                    padding: '7px 9px',
-                    borderRadius: 'var(--radius-sm)',
-                    border: `1px solid ${
-                      isCurrent
-                        ? 'var(--border-gold)'
-                        : completed
-                          ? 'rgba(52, 211, 153, 0.35)'
-                          : 'var(--border-subtle)'
-                    }`,
-                    background: isCurrent
-                      ? 'rgba(245, 200, 92, 0.1)'
-                      : completed
-                        ? 'rgba(52, 211, 153, 0.07)'
-                        : 'rgba(10, 14, 21, 0.65)',
-                    opacity: isCurrent || completed ? 1 : 0.64,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 5,
-                  }}
-                >
-                  <div className="meta-row" style={{ gap: 6, alignItems: 'flex-start' }}>
-                    <strong
-                      style={{
-                        fontSize: 11.5,
-                        lineHeight: 1.25,
-                        color: isCurrent
-                          ? 'var(--gold)'
-                          : completed
-                            ? '#6ee7b7'
-                            : 'var(--text-secondary)',
-                      }}
-                      data-tooltip={grp.realmName}
-                    >
-                      {completed ? '✓ ' : isCurrent ? '★ ' : ''}
-                      {grp.realmName}
-                    </strong>
-                    <span
-                      className="mono"
-                      style={{
-                        fontSize: 9.5,
-                        color: isCurrent ? '#fde68a' : 'var(--text-muted)',
-                        whiteSpace: 'nowrap',
-                        flexShrink: 0,
-                      }}
-                    >
-                      {isSingleRealm
-                        ? completed
-                          ? ''
-                          : `${Math.floor(essencePct)}%`
-                        : completed
-                          ? 'Peak'
-                          : activeSub
-                            ? activeSub.stageLabel
-                            : '4 stages'}
-                    </span>
-                  </div>
-
-                  {isSingleRealm ? (
-                    <div className="progress-track sm">
-                      <div
-                        className={`progress-fill ${completed ? 'jade' : 'gold'}`}
-                        style={{ width: `${completed ? 100 : essencePct}%` }}
-                      />
-                    </div>
-                  ) : (
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 3 }}>
-                      {grp.stages.map((st, sIdx) => {
-                        const stDone = pathState.stageIndex > st.index;
-                        const stNow = pathState.stageIndex === st.index;
-                        const shortLbl = ['E', 'M', 'L', 'P'][sIdx] ?? st.stageLabel[0];
-                        return (
-                          <div
-                            key={st.index}
-                            data-tooltip={st.fullTitle}
-                            className="mono"
-                            style={{
-                              fontSize: 9,
-                              fontWeight: 700,
-                              textAlign: 'center',
-                              padding: '1px 0',
-                              borderRadius: 3,
-                              background: stNow
-                                ? 'rgba(245, 200, 92, 0.28)'
-                                : stDone
-                                  ? 'rgba(52, 211, 153, 0.25)'
-                                  : 'rgba(255, 255, 255, 0.05)',
-                              color: stNow
-                                ? '#fde68a'
-                                : stDone
-                                  ? '#6ee7b7'
-                                  : 'var(--text-muted)',
-                              border: stNow
-                                ? '1px solid rgba(245, 200, 92, 0.6)'
-                                : '1px solid transparent',
-                            }}
-                          >
-                            {shortLbl}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+          <RealmRoadmap key={state.worldRealm} path="body" stageIndex={pathState.stageIndex}
+            progressPct={essencePct} initialPlane={state.worldRealm} />
 
           {ownedPathPills.length > 0 && (
-            <div
-              style={{
-                display: 'flex',
-                flexWrap: 'wrap',
-                gap: 8,
-                alignItems: 'center',
-                paddingTop: 6,
-                borderTop: '1px solid var(--border-subtle)',
-              }}
-            >
+            <div className="m2-body-pills">
               <span
                 style={{
                   fontSize: 12,
@@ -491,6 +231,7 @@ export const BodyRefiningView: React.FC = () => {
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: 5,
+                  flexShrink: 0,
                 }}
               >
                 <Flame size={13} color={pathMeta.color} /> Quick Infuse Blood Pills:
@@ -541,84 +282,10 @@ export const BodyRefiningView: React.FC = () => {
         </div>
       </div>
 
-      {/* SLOTTED BODY REFINING MANUAL PEDESTAL */}
-      <div className="panel m2-body-manual-bar">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0, flex: 1 }}>
-          <button
-            type="button"
-            className="m2-body-manual-slot"
-            style={{ borderColor: manualRar.border, background: manualRar.bg }}
-            onClick={() => setPickerOpen(true)}
-            onMouseEnter={(e) => {
-              if (!equippedManual) return;
-              setHoveredItem({
-                itemId: equippedManual.id,
-                anchorRect: e.currentTarget.getBoundingClientRect(),
-              });
-            }}
-            onMouseLeave={() => setHoveredItem(null)}
-          >
-            <ItemGlyph icon={equippedManual?.icon ?? 'scroll'} size={24} color={manualRar.color} />
-            {manualMeta && <span className="m2-body-manual-tier mono">T{manualMeta.tier}</span>}
-          </button>
-
-          <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-              <span style={{ fontSize: 10.5, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)', fontWeight: 700 }}>
-                Slotted Body Manual
-              </span>
-              <span className="badge" style={{ fontSize: 10 }}>
-                {ownedManualCount}/{BODY_MANUAL_IDS.length} Discovered
-              </span>
-            </div>
-            <div style={{ fontSize: 15, fontWeight: 700, color: manualRar.color, marginTop: 2 }}>
-              {equippedManual?.name ?? 'No Manual Slotted'}
-            </div>
-            {manualMeta && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, marginTop: 5 }}>
-                <span className="badge jade" style={{ fontSize: 10.5 }}>
-                  +{manualMeta.efficiencyBonusPct}% Efficiency
-                </span>
-                <span className="badge azure" style={{ fontSize: 10.5 }}>
-                  -{manualMeta.speedBonusPct}% Step Time
-                </span>
-                <span className="badge gold" style={{ fontSize: 10.5 }}>
-                  +{manualMeta.preservationBonusPct}% Preserve
-                </span>
-                {manualMeta.bonusCycles > 0 && (
-                  <span className="badge violet" style={{ fontSize: 10.5 }}>
-                    +{manualMeta.bonusCycles} Bonus Cycle{manualMeta.bonusCycles === 1 ? '' : 's'}
-                  </span>
-                )}
-                {manualPairedMethod && (
-                  <span
-                    className="badge"
-                    style={{
-                      fontSize: 10.5,
-                      color: mods.hasManualSynergy ? '#fde68a' : 'var(--text-secondary)',
-                      borderColor: mods.hasManualSynergy ? 'rgba(245, 200, 92, 0.55)' : undefined,
-                      background: mods.hasManualSynergy ? 'rgba(245, 200, 92, 0.14)' : undefined,
-                    }}
-                  >
-                    <Sparkles size={10} /> Synergy: {manualPairedMethod.name} (+{BODY_MANUAL_SYNERGY_BONUS_PCT}%)
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-        </div>
-
-        <button
-          type="button"
-          className="btn btn-sm btn-gold"
-          onClick={() => setPickerOpen(true)}
-        >
-          <BookOpen size={14} /> Change Manual
-        </button>
-      </div>
+      <ManualPicker skill="bodyCultivation" manual={equippedManual} subtitle={manualMeta?.subtitle} />
 
       {/* BODY REFINING MULTI-STEP TRAINING WORKBENCH */}
-      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+      <div className="m2-body-controls">
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 600, color: 'var(--text-secondary)' }}>
             <Flame size={14} color={pathMeta.color} />
@@ -712,7 +379,7 @@ export const BodyRefiningView: React.FC = () => {
                   className={`m2-body-method-row ${isSel ? 'selected' : ''} ${isAct ? 'active' : ''} ${mLocked || eff <= 0 ? 'dimmed' : ''}`}
                   onClick={() => setSelectedMethodId(method.id)}
                 >
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0, textAlign: 'left', flex: 1 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0, textAlign: 'left', flex: 1 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
                       <span
                         style={{
@@ -781,7 +448,7 @@ export const BodyRefiningView: React.FC = () => {
         {/* RIGHT COLUMN: SELECTED METHOD PROCESS & RESOURCES (Image 3 Multi-Step Style!) */}
         <section className="m2-body-detail-panel">
           <div className="m2-ribbon">Selected Method</div>
-          <div style={{ padding: '14px 36px 14px 14px', display: 'flex', flexDirection: 'column', gap: 13, flex: 1 }}>
+          <div className="m2-body-method-detail">
             {/* Method Header */}
             <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
               <div style={{ minWidth: 0, flex: 1 }}>
@@ -1037,136 +704,6 @@ export const BodyRefiningView: React.FC = () => {
           </div>
         </section>
       </div>
-
-      {/* BODY REFINING MANUAL PICKER MODAL */}
-      {pickerOpen && (
-        <div className="modal-backdrop" onClick={() => setPickerOpen(false)}>
-          <div
-            className="m2-equip-picker m2-manual-picker"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="m2-equip-picker-header">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <BookOpen size={16} color="var(--gold)" />
-                <strong className="serif" style={{ fontSize: 16 }}>
-                  Body Refining Manuals ({ownedManualCount}/{BODY_MANUAL_IDS.length})
-                </strong>
-              </div>
-              <button
-                type="button"
-                className="m2-equip-picker-close"
-                aria-label="Close Body Refining Manuals"
-                onClick={() => setPickerOpen(false)}
-              >
-                <X size={15} />
-              </button>
-            </div>
-
-            <div className="m2-manual-picker-grid">
-              {BODY_MANUAL_IDS.map((manualId) => {
-                const item = ITEMS[manualId];
-                const meta = item?.bodyManual;
-                if (!item || !meta) return null;
-                const rar = RARITY_META[item.rarity];
-                const owned = isBodyManualUnlocked(state, manualId);
-                const isEquipped = equippedManual?.id === manualId;
-                const lvOk = bodyLevel >= meta.levelReq;
-                const paired = getBodyTrainingMethod(meta.pairedMethodId);
-
-                return (
-                  <button
-                    key={manualId}
-                    type="button"
-                    className={`m2-manual-pick-card ${isEquipped ? 'equipped' : ''} ${!owned ? 'unowned' : ''}`}
-                    style={{ borderColor: isEquipped ? 'var(--emerald)' : owned ? rar.border : undefined }}
-                    disabled={!owned || !lvOk}
-                    onClick={() => {
-                      if (!owned || !lvOk) return;
-                      onEquipBodyManual(manualId);
-                      setPickerOpen(false);
-                    }}
-                    onMouseEnter={(e) =>
-                      setHoveredItem({
-                        itemId: manualId,
-                        anchorRect: e.currentTarget.getBoundingClientRect(),
-                      })
-                    }
-                    onMouseLeave={() => setHoveredItem(null)}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: 10, width: '100%' }}>
-                      <div
-                        className="item-icon-box"
-                        style={{
-                          borderColor: owned ? rar.border : 'var(--border-subtle)',
-                          background: owned ? rar.bg : 'rgba(255,255,255,0.03)',
-                          flexShrink: 0,
-                        }}
-                      >
-                        {owned ? (
-                          <ItemGlyph icon={item.icon} size={18} color={rar.color} />
-                        ) : (
-                          <Lock size={15} color="var(--text-muted)" />
-                        )}
-                      </div>
-
-                      <div style={{ minWidth: 0, flex: 1, textAlign: 'left' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                          <strong style={{ fontSize: 12.5, color: owned ? rar.color : 'var(--text-muted)' }}>
-                            T{meta.tier} • {item.name}
-                          </strong>
-                          {isEquipped ? (
-                            <span className="badge jade" style={{ fontSize: 9.5 }}>
-                              Slotted
-                            </span>
-                          ) : !owned ? (
-                            <span className="badge" style={{ fontSize: 9.5 }}>
-                              Undiscovered
-                            </span>
-                          ) : !lvOk ? (
-                            <span className="badge crimson" style={{ fontSize: 9.5 }}>
-                              Lv {meta.levelReq}
-                            </span>
-                          ) : (
-                            <span className="badge gold" style={{ fontSize: 9.5 }}>
-                              Slot
-                            </span>
-                          )}
-                        </div>
-
-                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 5 }}>
-                          <span className="badge jade" style={{ fontSize: 9.5 }}>
-                            +{meta.efficiencyBonusPct}% Eff
-                          </span>
-                          <span className="badge azure" style={{ fontSize: 9.5 }}>
-                            -{meta.speedBonusPct}% Time
-                          </span>
-                          <span className="badge gold" style={{ fontSize: 9.5 }}>
-                            +{meta.preservationBonusPct}% Pres
-                          </span>
-                          {meta.bonusCycles > 0 && (
-                            <span className="badge violet" style={{ fontSize: 9.5 }}>
-                              +{meta.bonusCycles} Cycles
-                            </span>
-                          )}
-                        </div>
-
-                        {paired && (
-                          <div style={{ fontSize: 10.5, color: '#fde68a', marginTop: 4 }}>
-                            Synergy: {paired.name} (+{BODY_MANUAL_SYNERGY_BONUS_PCT}% Eff)
-                          </div>
-                        )}
-                        <div style={{ fontSize: 10, color: 'var(--text-muted)', marginTop: 3, lineHeight: 1.3 }}>
-                          {meta.sourceHint}
-                        </div>
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      )}
 
       <ItemHoverTooltip hovered={hoveredItem} state={state} />
     </div>

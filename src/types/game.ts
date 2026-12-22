@@ -64,6 +64,7 @@ export type ItemCategory =
   | 'puppet'
   | 'body_manual'
   | 'qi_manual'
+  | 'mind_scripture'
   | 'equipment'
   | 'skill_gear';
 
@@ -244,6 +245,7 @@ export interface QiManualDef {
 
 export interface BodyManualDef {
   tier: number;
+  subtitle: string;
   levelReq: number;
   efficiencyBonusPct: number;
   speedBonusPct: number;
@@ -310,6 +312,7 @@ export interface ItemDef {
   breakthroughPrep?: BreakthroughPrepEffect;
   bodyManual?: BodyManualDef;
   qiManual?: QiManualDef;
+  mindScripture?: MindScripture;
   seedCropId?: string;
 }
 
@@ -349,84 +352,75 @@ export interface RealmStageDef {
   flavor: string;
 }
 
-export type SoulSubPathId = 'innerAbyss' | 'spiritCharting' | 'willTempering';
+export type SoulSubPathId = 'innerAbyss' | 'projection' | 'meditation';
+export type SoulCheckpoint = 1 | 12 | 23;
+export type SoulTechnique = 'deflect' | 'pierce' | 'lock';
+export interface AbyssStrike {
+  id: number;
+  source: 'lash' | 'pierce' | 'deflect' | 'incoming';
+  damage: number;
+}
 
-export type InnerAbyssExtractMode = 'layer' | 'instability';
+export interface MindScripture {
+  tier: number;
+  levelReq: number;
+  recovery: number;
+  sourceHint: string;
+  accentColor: string;
+  success?: number;
+  dps?: number;
+  flatDR?: number;
+  reform?: number;
+  reflect?: number;
+  lockReduction?: number;
+  failureDR?: number;
+  allDR?: number;
+}
 
 export interface InnerAbyssState {
-  xp: number;
-  currentLayer: number; // 0 when idle/between runs, 1..33 during active delve
-  startingCheckpoint: 1 | 12 | 23;
-  unlockedCheckpoints: (1 | 12 | 23)[];
-  bossesDefeated: number[]; // 11, 22, 33
-  unbankedXp: number;
-  unbankedShards: number;
-  instabilityPct: number; // 0..100
-  activeHazard: string | null;
-  recoveryRemainingMs: number;
-  extractMode: InnerAbyssExtractMode;
-  targetLayer: number;
-  maxInstabilityPct: number;
-  autoRestart: boolean;
-  autoChallengeBoss: boolean;
+  mode: 'push' | 'farm';
+  startingCheckpoint: SoulCheckpoint;
+  farmLayer: number;
   highestLayerCleared: number;
-  totalExtractions: number;
-  totalDeviations: number;
-  lastRunSummary: string | null;
+  currentLayer: number;
+  enemyIndex: number;
+  hp: number;
+  lashMs: number;
+  attackMs: number;
+  attacks: number;
+  castMs: number;
+  castIndex: number;
+  stunMs: number;
+  debuffMs: number;
+  pierceMs: number;
+  lockMs: number;
+  kills: number;
+  lastHit: string;
+  lastStrike?: AbyssStrike;
+  lastSoulHit?: AbyssStrike;
 }
 
-export type SoulSeaId = 'tranquil_shallows' | 'shattered_tides' | 'boundless_dao_sea';
-
-export type SoulHexTerrain =
-  | 'origin'
-  | 'water'
-  | 'reef'
-  | 'fog_bank'
-  | 'maelstrom'
-  | 'soul_lotus'
-  | 'dao_stele'
-  | 'sunken_echo'
-  | 'sea_beacon';
-
-export interface SpiritChartingState {
-  xp: number;
-  activeSeaId: SoulSeaId;
-  clearedTilesBySea: Record<SoulSeaId, string[]>;
-  claimedSteles: string[];
-  completedSeas: SoulSeaId[];
-  autoSurvey: boolean;
-  autoUseBlockers: boolean;
-  waypointQueue: string[];
-  harvestingTileKey: string | null;
-  harvestingSeaId: SoulSeaId | null;
-  totalTilesSurveyed: number;
-  totalNodeHarvests: number;
-}
-
-export type WillStanceId = 'exert' | 'calm' | 'center';
-
-export type WillTemperingTierId =
-  | 'mortal_will'
-  | 'unshakeable_will'
-  | 'heaven_defying_will';
-
-export interface WillTemperingState {
-  xp: number;
-  activeTier: WillTemperingTierId;
-  stance: WillStanceId;
-  pressure: number; // 0..100
-  resonanceStreak: number;
-  overheatFlashMs: number;
-  lastSpikeMs: number;
-  totalSweetSpotTicks: number;
-  totalOverheats: number;
-  totalMaterialsCondensed: number;
+export interface SoulClone {
+  mission: string | null;
+  elapsedMs: number;
+  reformMs: number;
+  result: string;
 }
 
 export interface SoulForgingState {
+  damage: number;
+  injured: boolean;
+  autoResume: boolean;
+  autoThreshold: boolean;
+  preferredThreshold?: number;
+  equippedScripture: string;
+  scriptures: string[];
   innerAbyss: InnerAbyssState;
-  spiritCharting: SpiritChartingState;
-  willTempering: WillTemperingState;
+  clones: SoulClone[];
+  upgradeLevel: number;
+  successes: number;
+  completedMissions: string[];
+  lastReward: string;
 }
 
 export interface DaoPathProgress {
@@ -894,7 +888,7 @@ export type ActiveAction =
       subPath: SoulSubPathId;
       actionId: string;
       elapsedMs: number;
-      targetTileKey?: string;
+      resume?: 'innerAbyss' | 'projection';
     }
   | { type: 'herbalism'; actionId: string; elapsedMs: number }
   | { type: 'fishing'; actionId: string; elapsedMs: number }
@@ -1124,6 +1118,7 @@ export interface GameEvent {
   kind: 'level_up' | 'mastery_up' | 'breakthrough' | 'rare_drop' | 'quest' | 'warning' | 'info';
   title: string;
   detail?: string;
+  itemId?: string;
 }
 
 export interface OfflineSummary {

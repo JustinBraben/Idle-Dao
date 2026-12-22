@@ -4,24 +4,17 @@ import {
   BarChart3,
   Clock,
   Compass,
-  Crown,
   Edit3,
-  FlaskConical,
-  Footprints,
   Heart,
   Hexagon,
   Lock,
   Pause,
-  PawPrint,
   Play,
   ScrollText,
-  Settings,
   Shield,
-  Shirt,
   Skull,
   Sparkles,
   Square,
-  Sword,
   Swords,
 } from 'lucide-react';
 import {
@@ -55,7 +48,6 @@ import {
   getActiveLoadout,
   getArrayToolSlots,
   getEquippedArrayToolInfo,
-  getPlayerCombatStats,
 } from '../engine/modifiers';
 import { formatNumber, formatSecondsDecimal, getLevelProgress } from '../engine/xp';
 import { isZoneUnlocked } from '../engine/zones';
@@ -69,7 +61,7 @@ import {
 } from '../types/game';
 import { CombatAreaModal } from './CombatAreaModal';
 import { EquipmentSlotPickerModal } from './EquipmentSlotPickerModal';
-import { ItemGlyph, SkillIcon, SpellGlyph } from './Icons';
+import { EquipmentSlotIcon, ItemGlyph, SkillIcon, SpellGlyph } from './Icons';
 import { HoveredDropState, ItemHoverTooltip } from './ItemHoverTooltip';
 import { SlaughterMastersModal } from './SlaughterMastersModal';
 
@@ -98,56 +90,13 @@ const SLOT_LABELS: Record<EquipmentSlot, string> = {
   utility3: 'Util 3',
 };
 
-function renderEmptyCombatSlotIcon(slot: EquipmentSlot) {
-  const props = { size: 21, strokeWidth: 1.7, color: 'rgba(148, 163, 184, 0.52)' };
-  switch (slot) {
-    case 'head':
-      return <Crown {...props} />;
-    case 'talismanPouch':
-      return <ScrollText {...props} />;
-    case 'chest':
-      return <Shirt {...props} />;
-    case 'arrayPlate':
-      return <Hexagon {...props} />;
-    case 'mainHand':
-      return <Sword {...props} />;
-    case 'offHand':
-      return <Shield {...props} />;
-    case 'legs':
-      return (
-        <svg
-          width="21"
-          height="21"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="rgba(148, 163, 184, 0.52)"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-          aria-hidden="true"
-        >
-          <path d="M6 3h12l-1.5 18h-3.5l-1-9-1 9H7.5L6 3z" />
-        </svg>
-      );
-    case 'boots':
-      return <Footprints {...props} />;
-    case 'consumable':
-      return <FlaskConical {...props} />;
-    case 'companion':
-      return <PawPrint {...props} />;
-    case 'utility1':
-    case 'utility2':
-    case 'utility3':
-      return <Settings {...props} />;
-  }
-}
-
 type PlayerPanelTab = 'stats' | 'spells' | 'skills';
 type EnemyPanelTab = 'stats' | 'drops' | 'log';
 
 export const CombatView: React.FC = () => {
   const {
     state,
+    combatStats: stats,
     openShop,
     onStartCombat,
     onTogglePauseCombat,
@@ -195,7 +144,6 @@ export const CombatView: React.FC = () => {
     activeCombat?.monsterId ?? zoneMonsters[0].id
   );
 
-  const stats = getPlayerCombatStats(state);
   const styleMeta = WEAPON_STYLE_META[stats.weaponStyle];
   const stances = STANCES_BY_WEAPON_STYLE[stats.weaponStyle];
 
@@ -340,7 +288,7 @@ export const CombatView: React.FC = () => {
             )}
           </>
         ) : (
-          renderEmptyCombatSlotIcon(slot)
+          <EquipmentSlotIcon slot={slot} />
         )}
       </button>
     );
@@ -562,15 +510,8 @@ export const CombatView: React.FC = () => {
             ) : (
               <>
                 <select
-                  className="input"
-                  style={{
-                    padding: '5px 8px',
-                    fontSize: 12,
-                    fontWeight: 600,
-                    color: 'var(--gold)',
-                    borderColor: 'var(--border-gold)',
-                    flex: 1,
-                  }}
+                  className="input input-gold"
+                  style={{ flex: 1 }}
                   value={state.activeLoadoutIndex}
                   onChange={(e) => {
                     const idx = Number(e.target.value);
@@ -1079,10 +1020,11 @@ export const CombatView: React.FC = () => {
                         key={sc.id}
                         type="button"
                         className={`m2-spell-school-btn ${isActive ? 'active' : ''}`}
+                        aria-label={sc.label}
                         onClick={() => setSpellSchool(sc.id)}
                       >
                         <Sparkles size={11} color={isActive ? '#86efac' : sc.accentColor} />
-                        <span>{sc.label}</span>
+                        <span>{sc.shortLabel}</span>
                       </button>
                     );
                   })}
@@ -1209,15 +1151,16 @@ export const CombatView: React.FC = () => {
           {/* SLAUGHTER TASK CARD (Matches Melvor 2 Slayer Task card!) */}
           <section className="m2-stage-panel" style={{ padding: 10, gap: 8 }}>
             <div className="meta-row">
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 12.5, color: 'var(--crimson-soft)' }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, fontSize: 12.5, color: 'var(--crimson-soft)', whiteSpace: 'nowrap' }}>
                 <Skull size={14} /> Slaughter Task
               </span>
               <button
                 type="button"
                 className="btn btn-xs"
+                aria-label="Slaughter Masters"
                 onClick={() => setSlaughterModalOpen(true)}
               >
-                Slaughter Masters
+                Masters
               </button>
             </div>
 

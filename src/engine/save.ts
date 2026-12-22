@@ -1,6 +1,7 @@
 import { resolveBodyMethodId, STARTER_BODY_MANUAL_ID } from '../data/bodyRefining';
 import { getQiManualIdForAction, STARTER_QI_MANUAL_ID } from '../data/qiCultivation';
-import { createInitialSoulForgingState } from '../data/soulForging';
+import { createInitialSoulForgingState, PROJECTION_REALMS, SCRIPTURES, SOUL_THRESHOLDS, soulStageIndex } from '../data/soulForging';
+import { levelFromXp } from './xp';
 import { emptyBreakthroughLoadout } from '../data/breakthrough';
 import { ITEMS } from '../data/items';
 import { getRealmStage, REALMS } from '../data/realms';
@@ -93,6 +94,55 @@ const VALID_STANCES: CombatStance[] = [
   'rapid',
   'accurate',
 ];
+
+function restoreSoulForging(raw: unknown): GameState['soulForging'] {
+  const soul = createInitialSoulForgingState();
+  if (!raw || typeof raw !== 'object') return soul;
+  const saved = raw as Partial<GameState['soulForging']>;
+  const abyss = saved.innerAbyss;
+  const clamp = (value: unknown, max = Number.MAX_SAFE_INTEGER) =>
+    typeof value === 'number' && Number.isFinite(value) ? Math.min(max, Math.max(0, value)) : 0;
+  const cleared = Math.floor(clamp(abyss?.highestLayerCleared, 33));
+  soul.innerAbyss.highestLayerCleared = cleared;
+  if (abyss && (abyss.startingCheckpoint === 12 || abyss.startingCheckpoint === 23) && abyss.startingCheckpoint <= cleared + 1) {
+    soul.innerAbyss.startingCheckpoint = abyss.startingCheckpoint;
+  }
+  // Legacy three-path saves already synchronized their summed level to skills.soulCultivation.xp.
+  if (saved.damage === undefined) return soul;
+  soul.damage = clamp(saved.damage, 100);
+  soul.injured = soul.damage >= 100 || (soul.damage > 0 && saved.injured === true);
+  soul.autoThreshold = saved.autoThreshold !== false;
+  soul.preferredThreshold = SOUL_THRESHOLDS.find(value => value === saved.preferredThreshold);
+  soul.autoResume = saved.autoResume !== false;
+  soul.upgradeLevel = Math.floor(clamp(saved.upgradeLevel, 10));
+  soul.successes = Math.floor(clamp(saved.successes));
+  soul.lastReward = typeof saved.lastReward === 'string' ? saved.lastReward : '';
+  soul.scriptures = SCRIPTURES.filter((s) => s.tier === 1 || (Array.isArray(saved.scriptures) && saved.scriptures.includes(s.id))).map(s => s.id);
+  if (saved.equippedScripture && soul.scriptures.includes(saved.equippedScripture)) soul.equippedScripture = saved.equippedScripture;
+  soul.completedMissions = PROJECTION_REALMS.filter(m => Array.isArray(saved.completedMissions) && saved.completedMissions.includes(m.id)).map(m => m.id);
+  if (abyss) {
+    const a = soul.innerAbyss;
+    a.mode = abyss.mode === 'farm' && cleared > 0 ? 'farm' : 'push';
+    a.farmLayer = Math.max(1, Math.floor(clamp(abyss.farmLayer, cleared)));
+    a.currentLayer = a.mode === 'farm' ? a.farmLayer : Math.max(a.startingCheckpoint, Math.floor(clamp(abyss.currentLayer, Math.min(33, cleared + 1))));
+    a.enemyIndex = a.currentLayer % 11 === 0 ? 3 : Math.floor(clamp(abyss.enemyIndex, 2));
+    for (const key of ['hp', 'lashMs', 'attackMs', 'castMs', 'stunMs', 'debuffMs', 'pierceMs', 'lockMs', 'kills'] as const) {
+      a[key] = clamp(abyss[key]);
+    }
+    a.attacks = Math.floor(clamp(abyss.attacks, 3));
+    a.castIndex = Math.floor(clamp(abyss.castIndex));
+    a.lastHit = typeof abyss.lastHit === 'string' ? abyss.lastHit : '';
+  }
+  soul.clones.forEach((clone, i) => {
+    const old = saved.clones?.[i];
+    if (!old) return;
+    clone.mission = PROJECTION_REALMS.find(m => m.id === old.mission)?.id ?? null;
+    clone.elapsedMs = clamp(old.elapsedMs, 65000);
+    clone.reformMs = clamp(old.reformMs, 10000);
+    clone.result = typeof old.result === 'string' ? old.result : '';
+  });
+  return soul;
+}
 
 export function migrateSaveState(raw: unknown): GameState | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -258,6 +308,8 @@ export function migrateSaveState(raw: unknown): GameState | null {
   }
 
   // Migrate activeAction ('meditation' -> 'qiCultivation', legacy body action IDs -> new methods)
+  const soulForging = restoreSoulForging(obj.soulForging);
+  paths.soul.stageIndex = Math.max(paths.soul.stageIndex, soulStageIndex(levelFromXp(mergedSkills.soulCultivation.xp)));
   let activeAction: ActiveAction = { type: 'idle' };
   if (obj.activeAction && typeof obj.activeAction === 'object') {
     const rawAct = obj.activeAction as {
@@ -285,20 +337,20 @@ export function migrateSaveState(raw: unknown): GameState | null {
       };
     } else if (rawAct.type === 'soulCultivation') {
       const subPath = (rawAct as { subPath?: string }).subPath;
-      if (
-        subPath === 'innerAbyss' ||
-        subPath === 'spiritCharting' ||
-        subPath === 'willTempering'
-      ) {
-        activeAction = obj.activeAction as ActiveAction;
-      } else {
-        activeAction = { type: 'idle' };
+      if ((subPath === 'innerAbyss' && soulForging.innerAbyss.hp > 0) || subPath === 'projection' ||
+        (subPath === 'meditation' && soulForging.damage > 0)) {
+        const resume = (rawAct as { resume?: string }).resume;
+        activeAction = { type: 'soulCultivation', subPath, actionId: subPath, elapsedMs: 0,
+          ...(subPath === 'meditation' && (resume === 'innerAbyss' || resume === 'projection') ? { resume } : {}) };
       }
     } else {
       activeAction = obj.activeAction as ActiveAction;
     }
   }
 
+  if (soulForging.injured && !(activeAction.type === 'soulCultivation' && activeAction.subPath === 'meditation')) {
+    activeAction = { type: 'idle' };
+  }
   const farmingPlots: FarmingPlotState[] = Array.isArray(obj.farmingPlots)
     ? createInitialFarmingPlots().map((def, idx) => ({
         ...def,
@@ -453,7 +505,10 @@ export function migrateSaveState(raw: unknown): GameState | null {
   if (completedQuestsRaw.includes('q_immortal_5')) unlockedQiManualSet.add('manual_qi_star_sea');
 
   for (const [id, qty] of Object.entries(rawInv)) {
-    if (ITEMS[id]?.category === 'body_manual') {
+    if (ITEMS[id]?.mindScripture) {
+      if (qty > 0 && !soulForging.scriptures.includes(id)) soulForging.scriptures.push(id);
+      delete rawInv[id];
+    } else if (ITEMS[id]?.category === 'body_manual') {
       if (qty > 0) unlockedManualSet.add(id);
       delete rawInv[id];
     } else if (ITEMS[id]?.category === 'qi_manual') {
@@ -475,44 +530,7 @@ export function migrateSaveState(raw: unknown): GameState | null {
       typeof obj.starlightMotes === 'number' ? obj.starlightMotes : fresh.starlightMotes,
     worldRealm,
     paths,
-    soulForging: (() => {
-      const def = createInitialSoulForgingState();
-      const rawSf = obj.soulForging as Partial<GameState['soulForging']> | undefined;
-      if (!rawSf || typeof rawSf !== 'object') return def;
-      return {
-        innerAbyss: {
-          ...def.innerAbyss,
-          ...(rawSf.innerAbyss ?? {}),
-          unlockedCheckpoints: Array.isArray(rawSf.innerAbyss?.unlockedCheckpoints)
-            ? rawSf.innerAbyss.unlockedCheckpoints
-            : def.innerAbyss.unlockedCheckpoints,
-          bossesDefeated: Array.isArray(rawSf.innerAbyss?.bossesDefeated)
-            ? rawSf.innerAbyss.bossesDefeated
-            : def.innerAbyss.bossesDefeated,
-        },
-        spiritCharting: {
-          ...def.spiritCharting,
-          ...(rawSf.spiritCharting ?? {}),
-          clearedTilesBySea: {
-            ...def.spiritCharting.clearedTilesBySea,
-            ...(rawSf.spiritCharting?.clearedTilesBySea ?? {}),
-          },
-          claimedSteles: Array.isArray(rawSf.spiritCharting?.claimedSteles)
-            ? rawSf.spiritCharting.claimedSteles
-            : def.spiritCharting.claimedSteles,
-          completedSeas: Array.isArray(rawSf.spiritCharting?.completedSeas)
-            ? rawSf.spiritCharting.completedSeas
-            : def.spiritCharting.completedSeas,
-          waypointQueue: Array.isArray(rawSf.spiritCharting?.waypointQueue)
-            ? rawSf.spiritCharting.waypointQueue
-            : [],
-        },
-        willTempering: {
-          ...def.willTempering,
-          ...(rawSf.willTempering ?? {}),
-        },
-      };
-    })(),
+    soulForging,
     unlockedBodyManuals,
     equippedBodyManualId:
       typeof obj.equippedBodyManualId === 'string' &&
@@ -628,7 +646,7 @@ export function migrateSaveState(raw: unknown): GameState | null {
             ? Object.fromEntries(
                 Object.entries(rawCfg.placeholders).filter(
                   ([id]) =>
-                    ITEMS[id]?.category !== 'body_manual' && ITEMS[id]?.category !== 'qi_manual'
+                    ITEMS[id]?.category !== 'body_manual' && ITEMS[id]?.category !== 'qi_manual' && !ITEMS[id]?.mindScripture
                 )
               )
             : {},

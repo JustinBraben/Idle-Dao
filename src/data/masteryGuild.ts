@@ -13,7 +13,7 @@ import { ITEMS } from './items';
 import { COMPANION_BEASTS, FARMING_CROPS, TAMED_BEASTS } from './passive';
 import { isWorldRealmUnlocked } from './realms';
 import { getRecipesBySkill } from './recipes';
-import { getSoulSubPathLevel, getTotalSoulForgingLevel } from './soulForging';
+import { getTotalSoulForgingLevel, PROJECTION_REALMS } from './soulForging';
 import {
   getGatheringActions,
   getPathTrainingActions,
@@ -242,14 +242,14 @@ export function getSkillRankUnlocks(skill: SkillId): MasteryRankUnlockDef[] {
     ];
   }
 
-  // Soul Forging (3-Path system: Inner Abyss, Spirit Charting, Will Tempering - no bottlenecks!)
+  // Soul Forging
   if (skill === 'soulCultivation') {
     return [
       { rank: 'apprentice', titleSuffix: noun, perkLines: ['+10% Soul Forging XP', '+8 Mental Resistance'], effect: { skillXpPct: 10, mentalResistance: 8 } },
-      { rank: 'adept', titleSuffix: noun, perkLines: ['-6% Soul Forging Cycle & Survey Time', '+12 Mental Resistance'], effect: { speedPct: 6, mentalResistance: 12 } },
+      { rank: 'adept', titleSuffix: noun, perkLines: ['-6% Soul Forging Time', '+12 Mental Resistance'], effect: { speedPct: 6, mentalResistance: 12 } },
       { rank: 'master', titleSuffix: noun, perkLines: ['+12% Soul Forging XP', '+18 Mental Resistance'], effect: { skillXpPct: 12, mentalResistance: 18 } },
-      { rank: 'grandmaster', titleSuffix: noun, perkLines: ['-8% Soul Forging Cycle & Survey Time', '+24 Mental Resistance'], effect: { speedPct: 8, mentalResistance: 24 } },
-      { rank: 'saint', titleSuffix: noun, perkLines: ['+20% Soul Forging XP', '+36 Mental Resistance', '-10% Cycle & Survey Time'], effect: { skillXpPct: 20, mentalResistance: 36, speedPct: 10 } },
+      { rank: 'grandmaster', titleSuffix: noun, perkLines: ['-8% Soul Forging Time', '+24 Mental Resistance'], effect: { speedPct: 8, mentalResistance: 24 } },
+      { rank: 'saint', titleSuffix: noun, perkLines: ['+20% Soul Forging XP', '+36 Mental Resistance', '-10% Soul Forging Time'], effect: { skillXpPct: 20, mentalResistance: 36, speedPct: 10 } },
     ];
   }
 
@@ -640,7 +640,7 @@ function buildSoulForgingTasks(): MasteryTaskDef[] {
       id: `mt_soulCultivation_lvl_${lm.level}`,
       skill: 'soulCultivation',
       tier: lm.tier,
-      worldRealm: lm.level > 66 ? 'divine' : lm.level > 33 ? 'immortal' : 'mortal',
+      worldRealm: lm.level > 80 ? 'divine' : lm.level > 50 ? 'immortal' : 'mortal',
       title: `Reach Soul Forging Level ${lm.level}`,
       target: lm.level,
       getProgress: (s) => getTotalSoulForgingLevel(s),
@@ -668,7 +668,7 @@ function buildSoulForgingTasks(): MasteryTaskDef[] {
     });
   }
 
-  // Spirit Charting milestones
+  // Projection milestones
   const chartTiers: { tier: MasteryRankId; tiles: number; realm: WorldRealmId }[] = [
     { tier: 'initiate', tiles: 10, realm: 'mortal' },
     { tier: 'apprentice', tiles: 36, realm: 'mortal' },
@@ -679,17 +679,17 @@ function buildSoulForgingTasks(): MasteryTaskDef[] {
   ];
   for (const ct of chartTiers) {
     tasks.push({
-      id: `mt_soul_chart_tiles_${ct.tiles}`,
+      id: `mt_soul_projection_${ct.tiles}`,
       skill: 'soulCultivation',
       tier: ct.tier,
       worldRealm: ct.realm,
-      title: `Survey ${ct.tiles} Soul Sea Hexes in Spirit Charting`,
+      title: `Complete ${ct.tiles} successful Soul Projections`,
       target: ct.tiles,
-      getProgress: (s) => s.soulForging?.spiritCharting.totalTilesSurveyed ?? 0,
+      getProgress: (s) => s.soulForging.successes,
     });
   }
 
-  // Will Tempering milestones
+  // Heart Demon milestones
   const willTiers: { tier: MasteryRankId; ticks: number; realm: WorldRealmId }[] = [
     { tier: 'initiate', ticks: 25, realm: 'mortal' },
     { tier: 'apprentice', ticks: 120, realm: 'mortal' },
@@ -700,38 +700,27 @@ function buildSoulForgingTasks(): MasteryTaskDef[] {
   ];
   for (const wt of willTiers) {
     tasks.push({
-      id: `mt_soul_will_sweet_${wt.ticks}`,
+      id: `mt_soul_kills_${wt.ticks}`,
       skill: 'soulCultivation',
       tier: wt.tier,
       worldRealm: wt.realm,
-      title: `Hold Will Tempering Sweet Spot for ${wt.ticks.toLocaleString()} Ticks`,
+      title: `Defeat ${wt.ticks.toLocaleString()} Heart Demons`,
       target: wt.ticks,
-      getProgress: (s) => s.soulForging?.willTempering.totalSweetSpotTicks ?? 0,
+      getProgress: (s) => s.soulForging.innerAbyss.kills,
     });
   }
 
-  // Sub-path level balance milestones
-  const subGoals: { tier: MasteryRankId; lv: number; realm: WorldRealmId }[] = [
-    { tier: 'apprentice', lv: 11, realm: 'mortal' },
-    { tier: 'master', lv: 22, realm: 'immortal' },
-    { tier: 'saint', lv: 33, realm: 'divine' },
-  ];
-  for (const sg of subGoals) {
+  // Secret realms require both paths.
+  const secretRanks: Record<WorldRealmId, MasteryRankId> = { mortal: 'apprentice', immortal: 'master', divine: 'saint' };
+  for (const mission of PROJECTION_REALMS.filter(m => m.key)) {
     tasks.push({
-      id: `mt_soul_all3_lv_${sg.lv}`,
+      id: `mt_soul_secret_${mission.id}`,
       skill: 'soulCultivation',
-      tier: sg.tier,
-      worldRealm: sg.realm,
-      title: `Reach Lv ${sg.lv}/33 in All 3 Soul Forging Paths`,
-      target: sg.lv * 3,
-      getProgress: (s) => {
-        if (!s.soulForging) return 0;
-        return (
-          Math.min(sg.lv, getSoulSubPathLevel(s.soulForging.innerAbyss.xp, s.worldRealm)) +
-          Math.min(sg.lv, getSoulSubPathLevel(s.soulForging.spiritCharting.xp, s.worldRealm)) +
-          Math.min(sg.lv, getSoulSubPathLevel(s.soulForging.willTempering.xp, s.worldRealm))
-        );
-      },
+      tier: secretRanks[mission.realm],
+      worldRealm: mission.realm,
+      title: `Complete a projection in ${mission.name}`,
+      target: 1,
+      getProgress: (s) => Number(s.soulForging.completedMissions.includes(mission.id)),
     });
   }
 
@@ -1198,78 +1187,60 @@ export function getMasteryTasksForSkill(skill: SkillId): MasteryTaskDef[] {
   return list;
 }
 
-export function getMasteryGuildSummary(state: GameState, skill: SkillId): MasteryGuildSummary {
-  const rawTasks = getMasteryTasksForSkill(skill).filter((t) =>
-    isWorldRealmUnlocked(state.worldRealm, t.worldRealm)
-  );
-
-  const byTier = {} as Record<MasteryRankId, MasteryTierSummary>;
-  for (const r of MASTERY_RANKS) {
-    byTier[r.id] = {
-      rank: r,
-      completedCount: 0,
-      totalCount: 0,
-      pct: 0,
-      tasks: [],
-    };
-  }
-
+// Only the mastery panel needs individual task details. Ticks and headers just need the score.
+export function getMasteryProgress(
+  state: GameState,
+  skill: SkillId,
+  byTier?: MasteryGuildSummary['byTier']
+) {
   let points = state.stats.masteryBonusPoints?.[skill] ?? 0;
   let totalCompleted = 0;
+  let totalTasks = 0;
 
-  for (const t of rawTasks) {
+  for (const t of getMasteryTasksForSkill(skill)) {
+    if (!isWorldRealmUnlocked(state.worldRealm, t.worldRealm)) continue;
+    totalTasks++;
     const rawCur = Math.max(0, Math.floor(t.getProgress(state)));
-    const current = Math.min(t.target, rawCur);
     const completed = rawCur >= t.target;
-    const pct = Math.min(100, Math.round((current / Math.max(1, t.target)) * 100));
     const pts = MASTERY_RANK_BY_ID[t.tier].pointsPerTask;
-    const evalTask: EvaluatedMasteryTask = {
-      ...t,
-      current,
-      completed,
-      pct,
-      points: pts,
-    };
-    byTier[t.tier].tasks.push(evalTask);
-    byTier[t.tier].totalCount += 1;
     if (completed) {
-      byTier[t.tier].completedCount += 1;
       totalCompleted += 1;
       points += pts;
     }
+    if (byTier) {
+      const tier = byTier[t.tier];
+      const current = Math.min(t.target, rawCur);
+      tier.tasks.push({
+        ...t,
+        current,
+        completed,
+        pct: Math.min(100, Math.round((current / Math.max(1, t.target)) * 100)),
+        points: pts,
+      });
+      tier.totalCount++;
+      if (completed) tier.completedCount++;
+    }
   }
 
-  for (const r of MASTERY_RANKS) {
-    const ts = byTier[r.id];
-    ts.pct = ts.totalCount > 0 ? Math.round((ts.completedCount / ts.totalCount) * 100) : 0;
-    // Sort tasks: in-progress highest % first, then 0%, then completed at bottom
-    ts.tasks.sort((a, b) => {
-      if (a.completed !== b.completed) return a.completed ? 1 : -1;
-      return b.pct - a.pct;
-    });
-  }
-
-  // Determine current rank & next rank
   let currentRank = MASTERY_RANKS[0];
   for (const r of MASTERY_RANKS) {
     if (points >= r.pointsRequired) {
       currentRank = r;
     }
   }
-  const nextRank =
-    currentRank.order < MASTERY_RANKS.length - 1 ? MASTERY_RANKS[currentRank.order + 1] : null;
-  const pointsIntoNext = nextRank ? points - currentRank.pointsRequired : 0;
-  const pointsNeededForNext = nextRank ? nextRank.pointsRequired - currentRank.pointsRequired : 0;
-  const pctToNext = nextRank
-    ? Math.min(100, Number(((points / nextRank.pointsRequired) * 100).toFixed(2)))
-    : 100;
+  return { points, currentRank, totalCompleted, totalTasks };
+}
 
-  const rawUnlocks = getSkillRankUnlocks(skill);
+// Rank effects are static; progress is always evaluated against the current save.
+const RANK_BONUSES: Partial<Record<SkillId, Readonly<MasteryGuildBonusEffect>[]>> = {};
+
+function getRankBonuses(skill: SkillId, currentRank: MasteryRankMeta) {
+  const ranks = (RANK_BONUSES[skill] ??= []);
+  const cached = ranks[currentRank.order];
+  if (cached) return cached;
   const bonuses: MasteryGuildBonusEffect = {};
-  const unlocks = rawUnlocks.map((u) => {
-    const reqOrder = MASTERY_RANK_BY_ID[u.rank].order;
-    const unlocked = currentRank.order >= reqOrder;
-    if (unlocked) {
+  for (const u of getSkillRankUnlocks(skill)) {
+    if (currentRank.order >= MASTERY_RANK_BY_ID[u.rank].order) {
       const e = u.effect;
       bonuses.skillXpPct = (bonuses.skillXpPct ?? 0) + (e.skillXpPct ?? 0);
       bonuses.speedPct = (bonuses.speedPct ?? 0) + (e.speedPct ?? 0);
@@ -1299,12 +1270,50 @@ export function getMasteryGuildSummary(state: GameState, skill: SkillId): Master
       bonuses.puppetDamagePct = (bonuses.puppetDamagePct ?? 0) + (e.puppetDamagePct ?? 0);
       bonuses.combatSpeedPct = (bonuses.combatSpeedPct ?? 0) + (e.combatSpeedPct ?? 0);
     }
-    return {
-      ...u,
-      unlocked,
-      fullTitle: formatGuildRankTitle(skill, MASTERY_RANK_BY_ID[u.rank].label),
+  }
+  ranks[currentRank.order] = Object.freeze(bonuses);
+  return ranks[currentRank.order];
+}
+
+export function getMasteryBonuses(state: GameState, skill: SkillId) {
+  return getRankBonuses(skill, getMasteryProgress(state, skill).currentRank);
+}
+
+export function getMasteryGuildSummary(state: GameState, skill: SkillId): MasteryGuildSummary {
+  const byTier = {} as MasteryGuildSummary['byTier'];
+  for (const rank of MASTERY_RANKS) {
+    byTier[rank.id] = {
+      rank,
+      completedCount: 0,
+      totalCount: 0,
+      pct: 0,
+      tasks: [],
     };
-  });
+  }
+
+  const { points, currentRank, totalCompleted, totalTasks } = getMasteryProgress(state, skill, byTier);
+  for (const r of MASTERY_RANKS) {
+    const ts = byTier[r.id];
+    ts.pct = ts.totalCount > 0 ? Math.round((ts.completedCount / ts.totalCount) * 100) : 0;
+    // Sort tasks: in-progress highest % first, then 0%, then completed at bottom
+    ts.tasks.sort((a, b) => {
+      if (a.completed !== b.completed) return a.completed ? 1 : -1;
+      return b.pct - a.pct;
+    });
+  }
+
+  const nextRank = MASTERY_RANKS[currentRank.order + 1] ?? null;
+  const pointsIntoNext = nextRank ? points - currentRank.pointsRequired : 0;
+  const pointsNeededForNext = nextRank ? nextRank.pointsRequired - currentRank.pointsRequired : 0;
+  const pctToNext = nextRank
+    ? Math.min(100, Number(((points / nextRank.pointsRequired) * 100).toFixed(2)))
+    : 100;
+
+  const unlocks = getSkillRankUnlocks(skill).map((u) => ({
+    ...u,
+    unlocked: currentRank.order >= MASTERY_RANK_BY_ID[u.rank].order,
+    fullTitle: formatGuildRankTitle(skill, MASTERY_RANK_BY_ID[u.rank].label),
+  }));
 
   return {
     skill,
@@ -1320,8 +1329,8 @@ export function getMasteryGuildSummary(state: GameState, skill: SkillId): Master
     unlocks,
     byTier,
     totalCompleted,
-    totalTasks: rawTasks.length,
-    bonuses,
+    totalTasks,
+    bonuses: { ...getRankBonuses(skill, currentRank) },
   };
 }
 
@@ -1349,7 +1358,7 @@ export function getAllCombatMasteryBonuses(state: GameState): MasteryGuildBonusE
     combatSpeedPct: 0,
   };
   for (const cid of SIDEBAR_COMBAT_SKILLS) {
-    const b = getMasteryGuildSummary(state, cid).bonuses;
+    const b = getMasteryBonuses(state, cid);
     sum.maxHpPct! += b.maxHpPct ?? 0;
     sum.foodHealPct! += b.foodHealPct ?? 0;
     sum.attackPct! += b.attackPct ?? 0;

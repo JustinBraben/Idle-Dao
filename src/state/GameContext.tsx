@@ -3,12 +3,14 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
 import { ITEMS } from '../data/items';
 import { DAO_PATHS } from '../data/realms';
 import { getShopCategoryForView } from '../data/shop';
+import { getPlayerCombatStats, PlayerCombatStats } from '../engine/modifiers';
 import { simulateOfflineProgress } from '../engine/offline';
 import { respawnFromDeath } from '../engine/death';
 import {
@@ -16,6 +18,7 @@ import {
   bondAllBeasts,
   buyFarmingSeeds,
   collectBeastEnclosures,
+  hasActivePassiveWork,
   harvestFarmPlots,
   plantAllEmptyPlots,
   plantFarmPlot,
@@ -24,18 +27,8 @@ import {
   unlockFarmPlot,
 } from '../engine/passive';
 import { sellBulkRingItems } from '../engine/ring';
-import {
-  clickSpiritChartingHex,
-  extractInnerAbyss,
-  selectSoulSea,
-  setWillTemperingStance,
-  setWillTemperingTier,
-  startInnerAbyssDelve,
-  startSpiritChartingAuto,
-  startWillTempering,
-  updateInnerAbyssConfig,
-  updateSpiritChartingConfig,
-} from '../engine/soulForging';
+import { soulCommand, SoulCommand } from '../engine/soulForging';
+import { SOUL_INJURY_MESSAGE } from '../data/soulForging';
 import {
   clearStoredSave,
   exportSaveString,
@@ -90,6 +83,7 @@ import {
   upgradeDivinationModifier,
 } from '../engine/state';
 import { tickGameState } from '../engine/tick';
+import { buildToasts, mergeToasts, ToastItem, TOAST_DURATION_MS } from './toasts';
 import {
   ArtisanSkillId,
   BreakthroughLoadout,
@@ -100,25 +94,18 @@ import {
   GameEvent,
   GameState,
   GatheringSkillId,
-  InnerAbyssExtractMode,
   NonCombatSkillId,
   OfflineSummary,
   PlayerSettings,
   ShopCategoryId,
   SkillLoadoutSlot,
-  SoulSeaId,
   ViewId,
-  WillStanceId,
-  WillTemperingTierId,
   WorldRealmId,
 } from '../types/game';
 
-export interface ToastItem extends GameEvent {
-  createdAt: number;
-}
-
 interface GameContextValue {
   state: GameState;
+  combatStats: PlayerCombatStats;
   activeView: ViewId;
   setActiveView: (view: ViewId) => void;
   shopCategory: ShopCategoryId;
@@ -135,33 +122,12 @@ interface GameContextValue {
   onStartBodyTraining: (methodId: string) => void;
   onEquipBodyManual: (manualId: string) => void;
   onToggleAutoSwitchBodyMethod: () => void;
-  // Soul Forging 3-Path Actions
-  onStartInnerAbyss: () => void;
-  onExtractInnerAbyss: () => void;
-  onUpdateInnerAbyssConfig: (
-    patch: Partial<{
-      startingCheckpoint: 1 | 12 | 23;
-      extractMode: InnerAbyssExtractMode;
-      targetLayer: number;
-      maxInstabilityPct: number;
-      autoRestart: boolean;
-      autoChallengeBoss: boolean;
-    }>
-  ) => void;
-  onSelectSoulSea: (seaId: SoulSeaId) => void;
-  onClickSpiritChartingHex: (tileKey: string) => void;
-  onStartSpiritChartingAuto: () => void;
-  onUpdateSpiritChartingConfig: (
-    patch: Partial<{ autoSurvey: boolean; autoUseBlockers: boolean; clearWaypoints: boolean }>
-  ) => void;
-  onStartWillTempering: () => void;
-  onSetWillStance: (stance: WillStanceId) => void;
-  onSetWillTier: (tierId: WillTemperingTierId) => void;
+  onSoulCommand: (command: SoulCommand) => void;
   onStartGathering: (skill: GatheringSkillId, actionId: string) => void;
   onStartRecipe: (skill: ArtisanSkillId, recipeId: string) => void;
   onStartDivination: (constellationId: string) => void;
   onUpgradeDivination: (modifierId: string) => void;
-  onAttuneDivinationOmen: (itemId: string) => void;
+  onAttuneDivinationOmen: (itemId: string, useShard?: boolean) => void;
   onStartCombat: (monsterId: string) => void;
   onTogglePauseCombat: () => void;
   onStopAction: () => void;
@@ -232,13 +198,6 @@ interface GameContextValue {
 
 const GameContext = createContext<GameContextValue | null>(null);
 
-function hasActivePassiveWork(state: GameState): boolean {
-  return (
-    state.farmingPlots.some((p) => p.unlocked && p.cropId !== null) ||
-    state.beastEnclosures.some((e) => e.unlocked && e.beastId !== null)
-  );
-}
-
 function bootInitialState(): { state: GameState; offline: OfflineSummary | null } {
   const loaded = loadGameFromStorage();
   if (!loaded) {
@@ -264,6 +223,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }
 
   const [state, setState] = useState<GameState>(bootRef.current.state);
+  const combatStats = useMemo(() => getPlayerCombatStats(state), [state]);
   const [activeView, setActiveViewState] = useState<ViewId>('qiCultivation');
   const [shopCategory, setShopCategory] = useState<ShopCategoryId>('ring_slots');
   const activeViewRef = useRef<ViewId>(activeView);
@@ -300,37 +260,25 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Synchronously keeps stateRef.current fresh so rapid clicks and the 100ms tick loop
   // never read stale state or emit duplicate events, and keeps setState updaters 100% pure
   // under React StrictMode.
-  const commitState = useCallback((next: GameState) => {
+  const replaceState = useCallback((next: GameState) => {
     stateRef.current = next;
     setState(next);
   }, []);
 
-  const pushToasts = useCallback((events: GameEvent[]) => {
-    if (events.length === 0) return;
-    if (!stateRef.current.settings.showToasts) return;
-    const now = Date.now();
-    const seen = new Set<string>();
-    const uniqueIncoming: ToastItem[] = [];
-    for (const e of events) {
-      const key = `${e.kind}|${e.title}|${e.detail ?? ''}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      uniqueIncoming.push({ ...e, createdAt: now });
-    }
-    setToasts((prev) => {
-      const recentWindowMs = 2000;
-      const filtered = uniqueIncoming.filter((incoming) => {
-        const key = `${incoming.kind}|${incoming.title}|${incoming.detail ?? ''}`;
-        return !prev.some(
-          (existing) =>
-            now - existing.createdAt < recentWindowMs &&
-            `${existing.kind}|${existing.title}|${existing.detail ?? ''}` === key
-        );
-      });
-      if (filtered.length === 0) return prev;
-      return [...filtered, ...prev].slice(0, 5);
-    });
+  const pushToasts = useCallback((events: GameEvent[], previousInventory?: GameState['inventory']) => {
+    const { settings, inventory } = stateRef.current;
+    if (!settings.showToasts) return;
+    const incoming = buildToasts(events, Date.now(), inventory, previousInventory);
+    if (incoming.length) setToasts((prev) => mergeToasts(prev, incoming));
   }, []);
+
+  const commitState = useCallback((next: GameState, events?: GameEvent[]) => {
+    const previousInventory = stateRef.current.inventory;
+    replaceState(next);
+    if (events?.length || previousInventory !== next.inventory) {
+      pushToasts(events ?? [], previousInventory);
+    }
+  }, [replaceState, pushToasts]);
 
   const pushInfoToast = useCallback(
     (kind: GameEvent['kind'], title: string, detail?: string) => {
@@ -348,12 +296,13 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     if (toasts.length === 0) return;
-    const timer = window.setInterval(() => {
-      const cutoff = Date.now() - 4500;
-      setToasts((prev) => prev.filter((t) => t.createdAt > cutoff));
-    }, 600);
-    return () => window.clearInterval(timer);
-  }, [toasts.length]);
+    const expiresAt = Math.min(...toasts.map((toast) => toast.createdAt)) + TOAST_DURATION_MS;
+    const timer = window.setTimeout(() => {
+      const cutoff = Date.now() - TOAST_DURATION_MS;
+      setToasts((prev) => prev.filter((toast) => toast.createdAt > cutoff));
+    }, expiresAt - Date.now());
+    return () => window.clearTimeout(timer);
+  }, [toasts]);
 
   useEffect(() => {
     let lastTick = Date.now();
@@ -367,7 +316,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         (stateRef.current.activeAction.type !== 'idle' || hasActivePassiveWork(stateRef.current))
       ) {
         const sim = simulateOfflineProgress(stateRef.current, rawDelta / 1000);
-        commitState(sim.state);
+        replaceState(sim.state);
         if (sim.summary && sim.summary.simulatedSeconds >= 20) {
           setOfflineSummary(sim.summary);
         }
@@ -377,16 +326,13 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const clampedDelta = Math.min(rawDelta, 1500);
       const speed = Math.max(1, stateRef.current.settings.gameSpeedMultiplier || 1);
       const res = tickGameState(stateRef.current, clampedDelta * speed);
-      if (res.state !== stateRef.current) {
-        commitState(res.state);
-      }
-      if (res.events.length > 0) {
-        pushToasts(res.events);
+      if (res.state !== stateRef.current || res.events.length) {
+        commitState(res.state, res.events);
       }
     }, 100);
 
     return () => window.clearInterval(interval);
-  }, [commitState, pushToasts]);
+  }, [commitState, replaceState]);
 
   useEffect(() => {
     const saveInterval = window.setInterval(() => {
@@ -414,11 +360,22 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setOfflineSummary(null);
   }, []);
 
+  const onSoulCommand = useCallback((command: SoulCommand) => {
+    const result = soulCommand(stateRef.current, command);
+    if (result.error) pushInfoToast('warning', 'Soul Forging', result.error);
+    else commitState(result.state, result.events);
+  }, [commitState, pushInfoToast]);
+
+  const beginActivity = useCallback((next: GameState) => {
+    if (stateRef.current.soulForging.injured) pushInfoToast('warning', 'Cannot start activity', SOUL_INJURY_MESSAGE);
+    else commitState(next);
+  }, [commitState, pushInfoToast]);
+
   const onStartPathTraining = useCallback(
     (actionId: string) => {
-      commitState(startPathTraining(stateRef.current, actionId));
+      beginActivity(startPathTraining(stateRef.current, actionId));
     },
-    [commitState]
+    [beginActivity]
   );
 
   const onStartBodyTraining = useCallback(
@@ -435,10 +392,6 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const res = equipBodyManual(stateRef.current, manualId);
       if (res.state !== stateRef.current) {
         commitState(res.state);
-        const item = ITEMS[manualId];
-        if (item) {
-          pushInfoToast('info', 'Body Manual Slotted', `Equipped ${item.name} for Body Refining.`);
-        }
       } else if (res.error) {
         pushInfoToast('warning', 'Cannot Slot Manual', res.error);
       }
@@ -451,10 +404,6 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const res = equipQiManual(stateRef.current, manualId);
       if (res.state !== stateRef.current) {
         commitState(res.state);
-        const item = ITEMS[manualId];
-        if (item) {
-          pushInfoToast('info', 'Qi Manual Slotted', `Equipped ${item.name} for Qi Cultivation.`);
-        }
       } else if (res.error) {
         pushInfoToast('warning', 'Cannot Slot Manual', res.error);
       }
@@ -466,86 +415,11 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     commitState(toggleAutoSwitchBodyMethod(stateRef.current));
   }, [commitState]);
 
-  const onStartInnerAbyss = useCallback(() => {
-    commitState(startInnerAbyssDelve(stateRef.current));
-  }, [commitState]);
-
-  const onExtractInnerAbyss = useCallback(() => {
-    const events: GameEvent[] = [];
-    const next = extractInnerAbyss(stateRef.current, events, 'Manual Extraction');
-    commitState(next);
-    if (events.length > 0) pushToasts(events);
-  }, [commitState, pushToasts]);
-
-  const onUpdateInnerAbyssConfig = useCallback(
-    (
-      patch: Partial<{
-        startingCheckpoint: 1 | 12 | 23;
-        extractMode: InnerAbyssExtractMode;
-        targetLayer: number;
-        maxInstabilityPct: number;
-        autoRestart: boolean;
-        autoChallengeBoss: boolean;
-      }>
-    ) => {
-      commitState(updateInnerAbyssConfig(stateRef.current, patch));
-    },
-    [commitState]
-  );
-
-  const onSelectSoulSea = useCallback(
-    (seaId: SoulSeaId) => {
-      commitState(selectSoulSea(stateRef.current, seaId));
-    },
-    [commitState]
-  );
-
-  const onClickSpiritChartingHex = useCallback(
-    (tileKey: string) => {
-      const res = clickSpiritChartingHex(stateRef.current, tileKey);
-      if (res.state !== stateRef.current) commitState(res.state);
-      if (res.error) pushInfoToast('warning', 'Cannot Chart Tile', res.error);
-      else if (res.info) pushInfoToast('info', 'Spirit Charting', res.info);
-    },
-    [commitState, pushInfoToast]
-  );
-
-  const onStartSpiritChartingAuto = useCallback(() => {
-    const res = startSpiritChartingAuto(stateRef.current);
-    if (res.state !== stateRef.current) commitState(res.state);
-    if (res.error) pushInfoToast('warning', 'Spirit Charting', res.error);
-  }, [commitState, pushInfoToast]);
-
-  const onUpdateSpiritChartingConfig = useCallback(
-    (patch: Partial<{ autoSurvey: boolean; autoUseBlockers: boolean; clearWaypoints: boolean }>) => {
-      commitState(updateSpiritChartingConfig(stateRef.current, patch));
-    },
-    [commitState]
-  );
-
-  const onStartWillTempering = useCallback(() => {
-    commitState(startWillTempering(stateRef.current));
-  }, [commitState]);
-
-  const onSetWillStance = useCallback(
-    (stance: WillStanceId) => {
-      commitState(setWillTemperingStance(stateRef.current, stance));
-    },
-    [commitState]
-  );
-
-  const onSetWillTier = useCallback(
-    (tierId: WillTemperingTierId) => {
-      commitState(setWillTemperingTier(stateRef.current, tierId));
-    },
-    [commitState]
-  );
-
   const onStartGathering = useCallback(
     (skill: GatheringSkillId, actionId: string) => {
-      commitState(startGathering(stateRef.current, skill, actionId));
+      beginActivity(startGathering(stateRef.current, skill, actionId));
     },
-    [commitState]
+    [beginActivity]
   );
 
   const onStartRecipe = useCallback(
@@ -559,9 +433,9 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const onStartDivination = useCallback(
     (constellationId: string) => {
-      commitState(startDivination(stateRef.current, constellationId));
+      beginActivity(startDivination(stateRef.current, constellationId));
     },
-    [commitState]
+    [beginActivity]
   );
 
   const onUpgradeDivination = useCallback(
@@ -576,9 +450,9 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const onStartCombat = useCallback(
     (monsterId: string) => {
-      commitState(startCombatWithMonster(stateRef.current, monsterId));
+      beginActivity(startCombatWithMonster(stateRef.current, monsterId));
     },
-    [commitState]
+    [beginActivity]
   );
 
   const onTogglePauseCombat = useCallback(() => {
@@ -779,6 +653,8 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
           `Absorbed +${res.qiGained.toLocaleString()} ${DAO_PATHS[res.path].essenceName}`,
           `Applied to your ${DAO_PATHS[res.path].name} Path.`
         );
+      } else if (res.path === 'soul') {
+        pushInfoToast('warning', 'Soul Forging level capped', 'No Soul Pills consumed. Check your Soul Forging requirements.');
       }
     },
     [commitState, pushInfoToast]
@@ -828,23 +704,21 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const onHarvestPlot = useCallback(
     (plotId: number) => {
       const res = harvestFarmPlots(stateRef.current, plotId);
-      if (res.state !== stateRef.current) commitState(res.state);
-      if (res.events.length > 0) pushToasts(res.events);
+      commitState(res.state, res.events);
     },
-    [commitState, pushToasts]
+    [commitState]
   );
 
   const onHarvestAllPlots = useCallback(() => {
     const res = harvestFarmPlots(stateRef.current);
-    if (res.state !== stateRef.current) commitState(res.state);
-    if (res.events.length > 0) pushToasts(res.events);
+    commitState(res.state, res.events);
     if (res.harvestedCount > 0) {
       pushInfoToast(
         'info',
         `Harvested ${res.harvestedCount} Spirit Plot${res.harvestedCount > 1 ? 's' : ''}`
       );
     }
-  }, [commitState, pushInfoToast, pushToasts]);
+  }, [commitState, pushInfoToast]);
 
   // === PASSIVE: BEAST TAMING ===
   const onUnlockBeastLand = useCallback(
@@ -869,15 +743,14 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const onTameBattleCompanion = useCallback(
     (companionId: string) => {
       const res = tameBattleCompanion(stateRef.current, companionId);
-      if (res.state !== stateRef.current) commitState(res.state);
+      commitState(res.state, res.events);
       if (res.error) {
         pushInfoToast('warning', 'Cannot Bond Companion', res.error);
       } else {
-        if (res.events.length > 0) pushToasts(res.events);
         pushInfoToast('rare_drop', 'Battle Companion Bonded!', 'Equip it in your Combat Companion slot.');
       }
     },
-    [commitState, pushInfoToast, pushToasts]
+    [commitState, pushInfoToast]
   );
 
   const onBondAllBeasts = useCallback(() => {
@@ -891,23 +764,21 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const onCollectBeast = useCallback(
     (landId: number) => {
       const res = collectBeastEnclosures(stateRef.current, landId);
-      if (res.state !== stateRef.current) commitState(res.state);
-      if (res.events.length > 0) pushToasts(res.events);
+      commitState(res.state, res.events);
     },
-    [commitState, pushToasts]
+    [commitState]
   );
 
   const onCollectAllBeasts = useCallback(() => {
     const res = collectBeastEnclosures(stateRef.current);
-    if (res.state !== stateRef.current) commitState(res.state);
-    if (res.events.length > 0) pushToasts(res.events);
+    commitState(res.state, res.events);
     if (res.collectedCount > 0) {
       pushInfoToast(
         'info',
         `Collected from ${res.collectedCount} Beast Enclosure${res.collectedCount > 1 ? 's' : ''}`
       );
     }
-  }, [commitState, pushInfoToast, pushToasts]);
+  }, [commitState, pushInfoToast]);
 
   const onSellItem = useCallback(
     (itemId: string, count: number) => {
@@ -950,18 +821,17 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const onAttuneDivinationOmen = useCallback(
-    (itemId: string) => {
-      const res = attuneDivinationOmen(stateRef.current, itemId);
+    (itemId: string, useShard = false) => {
+      const res = attuneDivinationOmen(stateRef.current, itemId, useShard);
       if (res.error) {
         pushInfoToast('warning', 'Cannot Attune Omen', res.error);
         return;
       }
-      commitState(res.state);
-      pushToasts(res.events);
+      commitState(res.state, res.events);
       saveGameToStorage(res.state);
       setLastSavedAt(Date.now());
     },
-    [commitState, pushInfoToast, pushToasts]
+    [commitState, pushInfoToast]
   );
 
   const onAttemptPathBreakthrough = useCallback(
@@ -970,13 +840,12 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
       loadout: BreakthroughLoadout
     ): BreakthroughOutcome => {
       const outcome = attemptPathBreakthrough(stateRef.current, path, loadout);
-      commitState(outcome.state);
-      pushToasts(outcome.events);
+      commitState(outcome.state, outcome.events);
       saveGameToStorage(outcome.state);
       setLastSavedAt(Date.now());
       return outcome;
     },
-    [commitState, pushToasts]
+    [commitState]
   );
 
   const onToggleAutoBreakthrough = useCallback(
@@ -1004,13 +873,12 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         pushInfoToast('warning', 'Cannot Deliver Items', res.error);
         return false;
       }
-      commitState(res.state);
-      pushToasts(res.events);
+      commitState(res.state, res.events);
       saveGameToStorage(res.state);
       setLastSavedAt(Date.now());
       return true;
     },
-    [commitState, pushInfoToast, pushToasts]
+    [commitState, pushInfoToast]
   );
 
   const onClaimQuest = useCallback(
@@ -1020,18 +888,18 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         pushInfoToast('warning', 'Quest Incomplete', res.error);
         return { ok: false };
       }
-      commitState(res.state);
-      pushToasts(res.events);
+      commitState(res.state, res.events);
       saveGameToStorage(res.state);
       setLastSavedAt(Date.now());
       return { ok: true, ascendedTo: res.ascendedTo };
     },
-    [commitState, pushInfoToast, pushToasts]
+    [commitState, pushInfoToast]
   );
 
   const onUpdateSettings = useCallback(
     (patch: Partial<PlayerSettings>) => {
       const prev = stateRef.current;
+      if (patch.showToasts === false) setToasts([]);
       commitState({
         ...prev,
         settings: { ...prev.settings, ...patch },
@@ -1064,24 +932,26 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         pushInfoToast('warning', 'Invalid Save String', 'Could not parse imported Dao Scroll.');
         return false;
       }
-      commitState(parsed);
+      replaceState(parsed);
+      setToasts([]);
       saveGameToStorage(parsed);
       setLastSavedAt(Date.now());
       pushInfoToast('info', 'Dao Scroll Restored', `Welcome back, ${parsed.daoistName}.`);
       return true;
     },
-    [commitState, pushInfoToast]
+    [replaceState, pushInfoToast]
   );
 
   const onResetSave = useCallback(() => {
     clearStoredSave();
     const fresh = createInitialState();
-    commitState(fresh);
+    replaceState(fresh);
+    setToasts([]);
     saveGameToStorage(fresh);
     setLastSavedAt(Date.now());
     setActiveView('qiCultivation');
     pushInfoToast('info', 'Reincarnation Complete', 'A fresh cultivation journey begins.');
-  }, [commitState, pushInfoToast, setActiveView]);
+  }, [replaceState, pushInfoToast, setActiveView]);
 
   const onSimulateTime = useCallback(
     (seconds: number) => {
@@ -1097,11 +967,11 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return;
       }
       const sim = simulateOfflineProgress(stateRef.current, seconds);
-      commitState(sim.state);
+      replaceState(sim.state);
       saveGameToStorage(sim.state);
       if (sim.summary) setOfflineSummary(sim.summary);
     },
-    [commitState, pushInfoToast]
+    [replaceState, pushInfoToast]
   );
 
   const onRunAdmin = useCallback(
@@ -1150,6 +1020,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
     <GameContext.Provider
       value={{
         state,
+        combatStats,
         activeView,
         setActiveView,
         shopCategory,
@@ -1165,16 +1036,7 @@ export const GameProvider: React.FC<{ children: React.ReactNode }> = ({ children
         onStartBodyTraining,
         onEquipBodyManual,
         onToggleAutoSwitchBodyMethod,
-        onStartInnerAbyss,
-        onExtractInnerAbyss,
-        onUpdateInnerAbyssConfig,
-        onSelectSoulSea,
-        onClickSpiritChartingHex,
-        onStartSpiritChartingAuto,
-        onUpdateSpiritChartingConfig,
-        onStartWillTempering,
-        onSetWillStance,
-        onSetWillTier,
+        onSoulCommand,
         onStartGathering,
         onStartRecipe,
         onStartDivination,

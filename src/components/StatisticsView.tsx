@@ -18,18 +18,16 @@ import { SKILL_ORDER, SKILLS } from '../data/skills';
 import {
   getAllThreePathBonuses,
   getDivinationBonuses,
-  getPlayerCombatStats,
   getSkillLevel,
 } from '../engine/modifiers';
-import { formatDuration, formatNumber } from '../engine/xp';
+import { formatDuration, formatNumber, getLevelProgress } from '../engine/xp';
 import { useGame } from '../state/GameContext';
 import { ViewId } from '../types/game';
 import { SkillIcon } from './Icons';
 
 export const StatisticsView: React.FC = () => {
-  const { state, setActiveView, onUnequipSkillGear } = useGame();
+  const { state, combatStats, setActiveView, onUnequipSkillGear } = useGame();
   const worldDef = WORLD_REALMS[state.worldRealm];
-  const combatStats = getPlayerCombatStats(state);
   const allBonuses = getAllThreePathBonuses(state);
   const div = getDivinationBonuses(state);
   const totalLevel = SKILL_ORDER.reduce((sum, s) => sum + getSkillLevel(state, s), 0);
@@ -83,7 +81,8 @@ export const StatisticsView: React.FC = () => {
             const meta = DAO_PATHS[pid];
             const ps = state.paths[pid];
             const st = getPathStage(pid, ps.stageIndex);
-            const pct = Math.min(100, (ps.essence / st.qiRequired) * 100);
+            const soul = pid === 'soul' ? getLevelProgress(state.skills.soulCultivation.xp) : null;
+            const pct = soul?.pct ?? Math.min(100, (ps.essence / st.qiRequired) * 100);
             const targetView: ViewId =
               pid === 'cultivation'
                 ? 'qiCultivation'
@@ -117,7 +116,8 @@ export const StatisticsView: React.FC = () => {
                 </div>
                 <div style={{ fontSize: 13.5, fontWeight: 700 }}>{st.fullTitle}</div>
                 <div className="mono" style={{ fontSize: 11.5, color: meta.color }}>
-                  {formatNumber(ps.essence)} / {formatNumber(st.qiRequired)} {meta.essenceName}
+                  {soul ? `Lv ${soul.level} • ${Math.ceil(state.soulForging.damage)} / 100 Soul Damage`
+                    : `${formatNumber(ps.essence)} / ${formatNumber(st.qiRequired)} ${meta.essenceName}`}
                 </div>
               </button>
             );

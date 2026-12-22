@@ -1,4 +1,5 @@
 import { ItemCategory, ItemDef, ItemRarity } from '../types/game';
+import { SOUL_ITEMS } from './soulGear';
 
 export const ITEM_CATEGORY_LABELS: Record<ItemCategory, string> = {
   herb: 'Herb',
@@ -15,6 +16,7 @@ export const ITEM_CATEGORY_LABELS: Record<ItemCategory, string> = {
   puppet: 'Companion',
   body_manual: 'Body Manual',
   qi_manual: 'Qi Manual',
+  mind_scripture: 'Mind Scripture',
   equipment: 'Equipment',
   skill_gear: 'Skill Gear',
 };
@@ -87,6 +89,7 @@ export const CONSUMABLE_PLATE_BY_AURA: Record<string, string> = {
 };
 
 export const ITEMS: Record<string, ItemDef> = {
+  ...SOUL_ITEMS,
   // === SPIRIT HERBS ===
   // Mortal Realm
   herb_spirit_grass: {
@@ -291,7 +294,7 @@ export const ITEMS: Record<string, ItemDef> = {
   mat_soul_shard: {
     id: 'mat_soul_shard',
     name: 'Soul Shard',
-    description: 'Crystallized mental essence extracted from the Inner Abyss and Soul Sea. Used in Alchemy soul pills and Puppetry cores.',
+    description: 'Crystallized mental essence from the Inner Abyss. Used in Alchemy and Puppetry.',
     category: 'material',
     rarity: 'spirit',
     worldRealm: 'mortal',
@@ -301,7 +304,7 @@ export const ITEMS: Record<string, ItemDef> = {
   mat_soul_lotus_petal: {
     id: 'mat_soul_lotus_petal',
     name: 'Soul Lotus Petal',
-    description: 'Luminous lotus petal harvested across the Soul Sea in Spirit Charting. Prized in Alchemy and Puppetry.',
+    description: 'Luminous lotus petal harvested through Soul Projection. Prized in Alchemy.',
     category: 'material',
     rarity: 'earth',
     worldRealm: 'mortal',
@@ -311,7 +314,7 @@ export const ITEMS: Record<string, ItemDef> = {
   mat_will_crystal: {
     id: 'mat_will_crystal',
     name: 'Condensed Will Crystal',
-    description: 'Pure mental crystal condensed inside the Will Tempering Sweet Spot. Fortifies Puppetry cores and Soul elixirs.',
+    description: 'Pure mental crystal condensed by defeating Heart Demons. Fortifies Puppetry cores.',
     category: 'material',
     rarity: 'heaven',
     worldRealm: 'mortal',
@@ -1755,7 +1758,7 @@ export const ITEMS: Record<string, ItemDef> = {
   pill_soul_clarity: {
     id: 'pill_soul_clarity',
     name: 'Spirit-Mirror Soul Pill',
-    description: 'Consume to infuse clear Soul Force directly into your Soul Path.',
+    description: 'Grants Soul Forging XP up to your current level cap.',
     category: 'cultivation_pill',
     rarity: 'spirit',
     worldRealm: 'mortal',
@@ -3653,6 +3656,7 @@ export const ITEMS: Record<string, ItemDef> = {
     icon: 'scroll',
     bodyManual: {
       tier: 1,
+      subtitle: 'Draw herbal vitality into the sinews with each breath',
       levelReq: 1,
       efficiencyBonusPct: 5,
       speedBonusPct: 5,
@@ -3673,6 +3677,7 @@ export const ITEMS: Record<string, ItemDef> = {
     icon: 'scroll',
     bodyManual: {
       tier: 2,
+      subtitle: 'Harden the skin by absorbing medicinal herbs',
       levelReq: 10,
       efficiencyBonusPct: 12,
       speedBonusPct: 8,
@@ -3693,6 +3698,7 @@ export const ITEMS: Record<string, ItemDef> = {
     icon: 'scroll',
     bodyManual: {
       tier: 3,
+      subtitle: 'Refine nourishing feasts into Blood Essence',
       levelReq: 20,
       efficiencyBonusPct: 18,
       speedBonusPct: 10,
@@ -3713,6 +3719,7 @@ export const ITEMS: Record<string, ItemDef> = {
     icon: 'scroll',
     bodyManual: {
       tier: 4,
+      subtitle: 'Cleanse the marrow with cauldron heat',
       levelReq: 30,
       efficiencyBonusPct: 25,
       speedBonusPct: 13,
@@ -3733,6 +3740,7 @@ export const ITEMS: Record<string, ItemDef> = {
     icon: 'scroll',
     bodyManual: {
       tier: 5,
+      subtitle: 'Temper the bones under the weight of a mountain',
       levelReq: 40,
       efficiencyBonusPct: 32,
       speedBonusPct: 15,
@@ -3753,6 +3761,7 @@ export const ITEMS: Record<string, ItemDef> = {
     icon: 'scroll',
     bodyManual: {
       tier: 6,
+      subtitle: 'Balance the five elements to forge an Immortal Vessel',
       levelReq: 51,
       efficiencyBonusPct: 42,
       speedBonusPct: 18,
@@ -3773,6 +3782,7 @@ export const ITEMS: Record<string, ItemDef> = {
     icon: 'scroll',
     bodyManual: {
       tier: 7,
+      subtitle: 'Channel tribulation lightning through jade bones',
       levelReq: 61,
       efficiencyBonusPct: 52,
       speedBonusPct: 20,
@@ -3793,6 +3803,7 @@ export const ITEMS: Record<string, ItemDef> = {
     icon: 'scroll',
     bodyManual: {
       tier: 8,
+      subtitle: 'Turn each construct strike into tempering power',
       levelReq: 71,
       efficiencyBonusPct: 64,
       speedBonusPct: 23,
@@ -3813,6 +3824,7 @@ export const ITEMS: Record<string, ItemDef> = {
     icon: 'scroll',
     bodyManual: {
       tier: 9,
+      subtitle: 'Renew the flesh in the flames of rebirth',
       levelReq: 81,
       efficiencyBonusPct: 78,
       speedBonusPct: 26,
@@ -3833,6 +3845,7 @@ export const ITEMS: Record<string, ItemDef> = {
     icon: 'scroll',
     bodyManual: {
       tier: 10,
+      subtitle: 'Condense primordial chaos into a divine vessel',
       levelReq: 91,
       efficiencyBonusPct: 95,
       speedBonusPct: 30,

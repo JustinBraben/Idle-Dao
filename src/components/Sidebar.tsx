@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { memo, useCallback, useState } from 'react';
 import { getFarmingCrop } from '../data/passive';
 import {
   getPathStage,
@@ -13,17 +13,9 @@ import {
   SIDEBAR_PASSIVE_SKILLS,
   SKILLS,
 } from '../data/skills';
-import { getPlayerCombatStats } from '../engine/modifiers';
 import { getLevelProgress } from '../engine/xp';
 import { useGame } from '../state/GameContext';
-import {
-  CombatSkillId,
-  NonCombatSkillId,
-  PassiveSkillId,
-  PathSkillId,
-  SkillId,
-  ViewId,
-} from '../types/game';
+import { PathSkillId, SkillId, ViewId } from '../types/game';
 import { SkillIcon } from './Icons';
 import { HoveredSkillState, SkillHoverTooltip } from './SkillHoverTooltip';
 
@@ -32,34 +24,76 @@ interface SidebarProps {
   onCloseMobile: () => void;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) => {
-  const { state, activeView, setActiveView } = useGame();
-  const [hoveredSkill, setHoveredSkill] = useState<HoveredSkillState | null>(null);
-  const combatStats = getPlayerCombatStats(state);
+interface SkillRowProps {
+  skillId: SkillId;
+  view: ViewId;
+  xp: number;
+  active: boolean;
+  running: boolean;
+  badgeDot?: 'gold' | 'jade' | null;
+  onNavigate: (view: ViewId) => void;
+  onHover: (hovered: HoveredSkillState | null) => void;
+}
 
-  const navigate = (view: ViewId) => {
+const SkillRow = memo(function SkillRow({
+  skillId, view, xp, active, running, badgeDot, onNavigate, onHover,
+}: SkillRowProps) {
+  const meta = SKILLS[skillId];
+  const prog = getLevelProgress(xp);
+  return (
+    <button
+      type="button"
+      className={`m2-skill-row${active ? ' active' : ''}${running ? ' running' : ''}`}
+      onClick={() => onNavigate(view)}
+      onMouseEnter={(e) => onHover({ skillId, anchorRect: e.currentTarget.getBoundingClientRect() })}
+      onMouseLeave={() => onHover(null)}
+    >
+      <div className="m2-skill-row-top">
+        <span className="m2-skill-row-left">
+          <SkillIcon skill={skillId} size={14} color={meta.accentColor} />
+          <span className="m2-skill-row-name">{meta.name}</span>
+        </span>
+        <span className="m2-skill-row-right">
+          {(running || badgeDot) && (
+            <span className={!running && badgeDot === 'gold' ? 'pulse-dot gold' : 'pulse-dot'} />
+          )}
+          <span className="m2-skill-row-lvl">{prog.level}/99</span>
+        </span>
+      </div>
+      <div className="m2-skill-xp-track">
+        <div
+          className="m2-skill-xp-fill"
+          style={{
+            width: `${prog.pct}%`,
+            background: running ? '#4ade80' : meta.accentColor,
+            opacity: running ? 0.95 : 0.72,
+          }}
+        />
+      </div>
+    </button>
+  );
+});
+
+export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) => {
+  const { state, combatStats, activeView, setActiveView } = useGame();
+  const [hoveredSkill, setHoveredSkill] = useState<HoveredSkillState | null>(null);
+
+  const navigate = useCallback((view: ViewId) => {
     setHoveredSkill(null);
     setActiveView(view);
     onCloseMobile();
-  };
-
-  const handleSkillEnter = (skillId: SkillId, e: React.MouseEvent<HTMLButtonElement>) => {
-    setHoveredSkill({
-      skillId,
-      anchorRect: e.currentTarget.getBoundingClientRect(),
-    });
-  };
+  }, [setActiveView, onCloseMobile]);
 
   // Passive ready indicators
-  const readyFarmCount = state.farmingPlots.filter((p) => {
+  const farmReady = state.farmingPlots.some((p) => {
     if (!p.unlocked || !p.cropId) return false;
     const crop = getFarmingCrop(p.cropId);
     return crop ? p.elapsedSeconds >= crop.growTimeSeconds : false;
-  }).length;
+  });
 
-  const readyBeastCount = state.beastEnclosures.filter(
+  const beastReady = state.beastEnclosures.some(
     (e) => e.unlocked && e.beastId && (e.storedYieldQty > 0 || e.storedStones > 0)
-  ).length;
+  );
 
   const isPathBreakthroughReady = (skillId: PathSkillId): boolean => {
     const pathId = PATH_BY_PATH_SKILL[skillId];
@@ -73,88 +107,23 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
     return ps.essence >= cur.qiRequired;
   };
 
-  const renderCombatSkillRow = (skillId: CombatSkillId) => {
-    const meta = SKILLS[skillId];
-    const prog = getLevelProgress(state.skills[skillId].xp);
-
-    return (
-      <button
-        key={skillId}
-        type="button"
-        className="m2-skill-row"
-        onClick={() => navigate('combat')}
-        onMouseEnter={(e) => handleSkillEnter(skillId, e)}
-        onMouseLeave={() => setHoveredSkill(null)}
-      >
-        <div className="m2-skill-row-top">
-          <span className="m2-skill-row-left">
-            <SkillIcon skill={skillId} size={14} color={meta.accentColor} />
-            <span className="m2-skill-row-name">{meta.name}</span>
-          </span>
-          <span className="m2-skill-row-right">
-            <span className="m2-skill-row-lvl">{prog.level}/99</span>
-          </span>
-        </div>
-        <div className="m2-skill-xp-track">
-          <div
-            className="m2-skill-xp-fill"
-            style={{
-              width: `${prog.pct}%`,
-              background: meta.accentColor,
-              opacity: 0.72,
-            }}
-          />
-        </div>
-      </button>
-    );
-  };
-
   const renderSkillRow = (
-    skillId: NonCombatSkillId | PassiveSkillId,
-    badgeDot?: 'gold' | 'jade' | null
-  ) => {
-    const meta = SKILLS[skillId];
-    const prog = getLevelProgress(state.skills[skillId].xp);
-    const isRunning = state.activeAction.type === skillId;
-
-    return (
-      <button
-        key={skillId}
-        type="button"
-        className={`m2-skill-row ${activeView === skillId ? 'active' : ''} ${isRunning ? 'running' : ''}`}
-        onClick={() => navigate(skillId)}
-        onMouseEnter={(e) => handleSkillEnter(skillId, e)}
-        onMouseLeave={() => setHoveredSkill(null)}
-      >
-        <div className="m2-skill-row-top">
-          <span className="m2-skill-row-left">
-            <SkillIcon skill={skillId} size={14} color={meta.accentColor} />
-            <span className="m2-skill-row-name">{meta.name}</span>
-          </span>
-          <span className="m2-skill-row-right">
-            {isRunning && <span className="pulse-dot" />}
-            {!isRunning && badgeDot === 'gold' && (
-              <span className="pulse-dot gold" />
-            )}
-            {!isRunning && badgeDot === 'jade' && (
-              <span className="pulse-dot" />
-            )}
-            <span className="m2-skill-row-lvl">{prog.level}/99</span>
-          </span>
-        </div>
-        <div className="m2-skill-xp-track">
-          <div
-            className="m2-skill-xp-fill"
-            style={{
-              width: `${prog.pct}%`,
-              background: isRunning ? '#4ade80' : meta.accentColor,
-              opacity: isRunning ? 0.95 : 0.72,
-            }}
-          />
-        </div>
-      </button>
-    );
-  };
+    skillId: SkillId,
+    view: ViewId,
+    badgeDot?: SkillRowProps['badgeDot']
+  ) => (
+    <SkillRow
+      key={skillId}
+      skillId={skillId}
+      view={view}
+      xp={state.skills[skillId].xp}
+      active={activeView === skillId}
+      running={state.activeAction.type === skillId}
+      badgeDot={badgeDot}
+      onNavigate={navigate}
+      onHover={setHoveredSkill}
+    />
+  );
 
   return (
     <>
@@ -167,7 +136,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
         onScroll={() => setHoveredSkill(null)}
       >
         <nav className="sidebar-nav">
-          {/* 1. COMBAT - 8 Melvor-mapped skills, clicking any opens Combat! */}
+          {/* Combat skills share a single view. */}
           <div>
             <div className="nav-section-title">
               <span>Combat</span>
@@ -176,7 +145,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
               </span>
             </div>
             <div className="nav-list">
-              {SIDEBAR_COMBAT_SKILLS.map(renderCombatSkillRow)}
+              {SIDEBAR_COMBAT_SKILLS.map((skillId) => renderSkillRow(skillId, 'combat'))}
             </div>
           </div>
 
@@ -185,7 +154,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
             <div className="nav-section-title">Cultivation</div>
             <div className="nav-list">
               {SIDEBAR_CULTIVATION_SKILLS.map((skillId) =>
-                renderSkillRow(skillId, isPathBreakthroughReady(skillId) ? 'gold' : null)
+                renderSkillRow(skillId, skillId, isPathBreakthroughReady(skillId) ? 'gold' : null)
               )}
             </div>
           </div>
@@ -197,11 +166,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
               {SIDEBAR_PASSIVE_SKILLS.map((skillId) =>
                 renderSkillRow(
                   skillId,
+                  skillId,
                   skillId === 'farming'
-                    ? readyFarmCount > 0
+                    ? farmReady
                       ? 'jade'
                       : null
-                    : readyBeastCount > 0
+                    : beastReady
                       ? 'gold'
                       : null
                 )
@@ -213,7 +183,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ mobileOpen, onCloseMobile }) =
           <div>
             <div className="nav-section-title">Non-Combat</div>
             <div className="nav-list">
-              {SIDEBAR_NON_COMBAT_SKILLS.map((skillId) => renderSkillRow(skillId, null))}
+              {SIDEBAR_NON_COMBAT_SKILLS.map((skillId) => renderSkillRow(skillId, skillId))}
             </div>
           </div>
         </nav>

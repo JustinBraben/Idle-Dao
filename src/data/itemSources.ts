@@ -9,6 +9,8 @@ import { COMPANION_BEASTS, FARMING_CROPS, TAMED_BEASTS } from './passive';
 import { QUESTS } from './quests';
 import { ALL_RECIPES } from './recipes';
 import { SHOP_UPGRADES } from './shop';
+import { SOUL_ITEMS } from './soulGear';
+import { SOUL_KEYS } from './soulForging';
 import {
   FISHING_ACTIONS,
   HERBALISM_ACTIONS,
@@ -116,13 +118,17 @@ function buildUsageIndex(): Record<string, ItemUsageInfo> {
   addFound(STARTER_BODY_MANUAL_ID, bodyTag);
   addFound(STARTER_QI_MANUAL_ID, skillTag('qiCultivation'));
   for (const upg of SHOP_UPGRADES) {
-    if (upg.effect.grantItem) {
+    if (upg.effect.grantItem && !ITEMS[upg.effect.grantItem.itemId]?.mindScripture) {
       addFound(upg.effect.grantItem.itemId, QUEST_TAG);
     }
   }
 
-  // 3b. Soul Forging 3-Path Materials (Inner Abyss / Spirit Charting / Will Tempering)
+  // 3b. Soul Forging
   const soulTag = skillTag('soulCultivation');
+  for (const item of Object.values(SOUL_ITEMS)) {
+    if (item.category !== 'skill_gear') addFound(item.id, soulTag);
+    if (item.mindScripture || item.id === 'demon_core' || SOUL_KEYS.includes(item.id)) addUsed(item.id, soulTag);
+  }
   addFound('mat_soul_shard', soulTag);
   addFound('mat_soul_lotus_petal', soulTag);
   addFound('mat_will_crystal', soulTag);
@@ -131,6 +137,7 @@ function buildUsageIndex(): Record<string, ItemUsageInfo> {
   const divTag = skillTag('divination');
   for (const offer of DIVINATION_OMEN_OFFERINGS) {
     addFound(offer.itemId, divTag);
+    if (offer.fateShard) addUsed(offer.fateShard, divTag);
   }
   for (const c of CONSTELLATIONS) {
     for (const rd of c.rareGearDrops ?? []) addFound(rd.itemId, divTag);

@@ -372,10 +372,9 @@ export const CombatAreaModal: React.FC<CombatAreaModalProps> = ({
                 {renderCategoryIcon(categoryMeta.id, 24, categoryMeta.accentColor)}
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div className="meta-row" style={{ alignItems: 'baseline' }}>
+                <div className="meta-row" style={{ alignItems: 'baseline', flexWrap: 'wrap' }}>
                   <strong style={{ fontSize: 13.5, color: '#f1f5f9' }}>{categoryMeta.name}</strong>
                   <span
-                    className="mono"
                     style={{ fontSize: 11, color: categoryMeta.accentColor, fontWeight: 700 }}
                   >
                     {availableByCategory[categoryMeta.id]} Available
@@ -405,25 +404,20 @@ export const CombatAreaModal: React.FC<CombatAreaModalProps> = ({
                     }}
                   >
                     <div className="m2-area-row-main">
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                        <span className="m2-area-row-icon" style={{ borderColor: `${zone.themeColor}55` }}>
-                          {!status.unlocked ? (
-                            <Lock size={14} color="#f87171" />
-                          ) : (
-                            renderCategoryIcon(zone.category, 14, zone.themeColor)
-                          )}
-                        </span>
-                        <div style={{ minWidth: 0, textAlign: 'left' }}>
-                          <div className="m2-area-row-name">
-                            {zone.name}
-                            {isActiveZone && <span className="m2-area-live-dot" data-tooltip="Currently Fighting Here" data-tooltip-tone="emerald" />}
-                          </div>
-                          <div style={{ fontSize: 10, color: WORLD_REALMS[zone.worldRealm].color, opacity: 0.9 }}>
-                            {WORLD_REALMS[zone.worldRealm].name}
-                          </div>
-                        </div>
+                      <span className="m2-area-row-icon" style={{ borderColor: `${zone.themeColor}55` }}>
+                        {!status.unlocked ? (
+                          <Lock size={14} color="#f87171" />
+                        ) : (
+                          renderCategoryIcon(zone.category, 14, zone.themeColor)
+                        )}
+                      </span>
+                      <div className="m2-area-row-name">
+                        {zone.name}
+                        {isActiveZone && <span className="m2-area-live-dot" data-tooltip="Currently Fighting Here" data-tooltip-tone="emerald" />}
                       </div>
-
+                      <div style={{ fontSize: 10, color: WORLD_REALMS[zone.worldRealm].color, opacity: 0.9 }}>
+                        {WORLD_REALMS[zone.worldRealm].name}
+                      </div>
                       <span className="m2-area-lvl-range mono">
                         <Swords size={11} /> {zone.levelRange}
                       </span>

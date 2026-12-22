@@ -4,7 +4,9 @@ import { ITEMS, RARITY_META } from '../data/items';
 import { SKILLS } from '../data/skills';
 import { formatDuration, formatNumber } from '../engine/xp';
 import { useGame } from '../state/GameContext';
+import type { ToastItem } from '../state/toasts';
 import { SkillId } from '../types/game';
+import { ItemGlyph } from './Icons';
 
 export const OfflineRetreatModal: React.FC = () => {
   const { offlineSummary, dismissOfflineSummary } = useGame();
@@ -150,27 +152,62 @@ export const OfflineRetreatModal: React.FC = () => {
   );
 };
 
+const ToastCard = React.memo(function ToastCard({
+  toast,
+  bankCount,
+  onDismiss,
+}: {
+  toast: ToastItem;
+  bankCount: number;
+  onDismiss: (id: string) => void;
+}) {
+  const { gain, title, detail } = toast;
+  const rarity = gain && RARITY_META[gain.item.rarity];
+  return (
+    <div className={`toast ${toast.kind}${gain ? ' item-toast' : ''}`}>
+      {gain && rarity ? (
+        <>
+          <div className="item-icon-box sm" style={{ background: rarity.bg, borderColor: rarity.border }}>
+            <ItemGlyph icon={gain.item.icon} size={19} color={rarity.color} />
+          </div>
+          <div title={detail && `${title} ${detail}`}>
+            <div className="toast-title">
+              <span className="item-toast-gain">+{gain.quantity.toLocaleString()}</span> {gain.item.name}
+            </div>
+            <div className="toast-detail">{bankCount.toLocaleString()} in Spatial Ring</div>
+          </div>
+        </>
+      ) : (
+        <div>
+          <div className="toast-title">{title}</div>
+          {detail && <div className="toast-detail">{detail}</div>}
+        </div>
+      )}
+      <button
+        type="button"
+        className="btn btn-xs btn-ghost"
+        onClick={() => onDismiss(toast.id)}
+        aria-label="Dismiss notification"
+      >
+        <X size={13} />
+      </button>
+    </div>
+  );
+});
+
 export const ToastStack: React.FC = () => {
-  const { toasts, dismissToast } = useGame();
+  const { state, toasts, dismissToast } = useGame();
   if (toasts.length === 0) return null;
 
   return (
     <div className="toast-stack" aria-live="polite">
-      {toasts.map((t) => (
-        <div key={t.id} className={`toast ${t.kind}`}>
-          <div>
-            <div className="toast-title">{t.title}</div>
-            {t.detail && <div className="toast-detail">{t.detail}</div>}
-          </div>
-          <button
-            type="button"
-            className="btn btn-xs btn-ghost"
-            onClick={() => dismissToast(t.id)}
-            aria-label="Dismiss notification"
-          >
-            <X size={13} />
-          </button>
-        </div>
+      {toasts.map((toast) => (
+        <ToastCard
+          key={toast.id}
+          toast={toast}
+          bankCount={toast.gain ? state.inventory[toast.gain.item.id] ?? 0 : 0}
+          onDismiss={dismissToast}
+        />
       ))}
     </div>
   );

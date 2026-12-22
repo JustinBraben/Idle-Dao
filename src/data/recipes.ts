@@ -1,4 +1,5 @@
 import { ArtisanSkillId, RecipeDef } from '../types/game';
+import { SOUL_GEAR_RECIPES } from './soulGear';
 
 export const ALCHEMY_RECIPES: RecipeDef[] = [
   // Healing Pills
@@ -1245,6 +1246,7 @@ export const FORGING_RECIPES: RecipeDef[] = [
     outputItemId: 'bt_relic_chaos_pagoda',
     outputQty: 1,
   },
+  ...SOUL_GEAR_RECIPES,
 ];
 
 export const INSCRIPTION_RECIPES: RecipeDef[] = [
@@ -2057,6 +2059,24 @@ export const PUPPETRY_RECIPES: RecipeDef[] = [
     outputQty: 1,
   },
 ];
+
+// Projection supplies alternative crafting routes without removing existing recipes.
+function soulRecipe(recipes: RecipeDef[], output: string, ...materials: string[]) {
+  const recipe = recipes.find(r => r.outputItemId === output);
+  if (!recipe) throw new Error(`Missing base recipe for ${output}`);
+  recipes.push({ ...recipe, id: `${recipe.id}_soul`, subCategory: 'Soul Materials',
+    inputs: materials.map(itemId => ({ itemId, qty: 2 })) });
+}
+soulRecipe(INSCRIPTION_RECIPES, 'ammo_lightning_talisman', 'spirit_paper');
+soulRecipe(INSCRIPTION_RECIPES, 'ammo_crimson_fire_talisman', 'astral_ink');
+soulRecipe(INSCRIPTION_RECIPES, 'ammo_starlight_pierce_talisman', 'immortal_paper');
+soulRecipe(INSCRIPTION_RECIPES, 'ammo_divine_annihilation_talisman', 'divine_ink');
+soulRecipe(ALCHEMY_RECIPES, 'pill_jade_dew', 'mind_herbs');
+soulRecipe(ALCHEMY_RECIPES, 'pill_astral_soul', 'soul_dew');
+soulRecipe(ARRAYS_RECIPES, 'array_immortal_thunder', 'spirit_crystals');
+soulRecipe(PUPPETRY_RECIPES, 'puppet_jade_blade', 'essence_lesser', 'ingot_verdant_jade');
+soulRecipe(PUPPETRY_RECIPES, 'puppet_starlight_sentinel', 'essence_greater', 'ingot_starlight');
+soulRecipe(PUPPETRY_RECIPES, 'puppet_void_colossus', 'essence_pinnacle', 'ingot_void_mithril');
 
 export const ALL_RECIPES: RecipeDef[] = [
   ...ALCHEMY_RECIPES,

@@ -31,10 +31,8 @@ import {
   CombatLogEntry,
   CombatSkillId,
   DaoPathId,
-  EquipableSkillId,
   GameEvent,
   GameState,
-  NonCombatSkillId,
 } from '../types/game';
 import {
   computeHitChance,
@@ -43,10 +41,8 @@ import {
   getActiveLoadout,
   getArrayToolSlots,
   getBodyRefiningModifiers,
-  getEffectiveActiveFormations,
   getEffectiveEngravingInputs,
   getEquippedArrayToolInfo,
-  getMasteryPoolCap,
   getMaxInventorySlots,
   getPlayerCombatStats,
   getSkillLevel,
@@ -55,6 +51,7 @@ import {
   resolveTargetEngravingToolId,
 } from './modifiers';
 import { tickPassiveSkills } from './passive';
+import { randomInt } from './random';
 import { buildDeathReport, rollDeathGearLoss } from './death';
 import { tickSoulForging } from './soulForging';
 import {
@@ -63,16 +60,13 @@ import {
   hasIngredients,
   removeItemFromInventory,
 } from './state';
-import { levelFromXp, MAX_LEVEL } from './xp';
+import { levelFromXp } from './xp';
+import { awardSkillAndMasteryXp, consumeSkillConsumableCharge } from './skillRewards';
 import { getUnlockedZoneIds } from './zones';
 
 export interface TickResult {
   state: GameState;
   events: GameEvent[];
-}
-
-function randomInt(min: number, max: number, rng: () => number): number {
-  return min + Math.floor(rng() * (max - min + 1));
 }
 
 function rollRareGearDrops(
@@ -101,6 +95,7 @@ function rollRareGearDrops(
         events.push({
           id: `rare-gear-${drop.itemId}-${Date.now()}-${Math.random()}`,
           kind: 'rare_drop',
+          itemId: drop.itemId,
           title: `Equipment Discovered: ${item.name}!`,
           detail: `Uncovered while practicing ${sourceLabel}.`,
         });
@@ -108,52 +103,6 @@ function rollRareGearDrops(
     }
   }
   return { inventory: nextInv, itemsObtained: nextObtained };
-}
-
-function awardSkillAndMasteryXp(
-  state: GameState,
-  skill: NonCombatSkillId,
-  actionId: string,
-  skillXp: number,
-  actionIntervalMs: number,
-  events: GameEvent[]
-): GameState['skills'] {
-  const prevSkill = state.skills[skill];
-  const prevLevel = levelFromXp(prevSkill.xp);
-  const nextXp = prevSkill.xp + skillXp;
-  const nextLevel = levelFromXp(nextXp);
-
-  if (nextLevel > prevLevel) {
-    events.push({
-      id: `lvl-${skill}-${nextLevel}-${Date.now()}-${Math.random()}`,
-      kind: 'level_up',
-      title: `${SKILLS[skill].name} reached Level ${nextLevel}!`,
-    });
-  }
-
-  const prevMasteryXp = prevSkill.mastery[actionId] ?? 0;
-  const prevMasteryLevel = levelFromXp(prevMasteryXp);
-  const masteryGain = Math.max(
-    6,
-    Math.round((actionIntervalMs / 1000) * (10 + prevMasteryLevel * 1.45))
-  );
-  const nextMasteryXp = prevMasteryXp + masteryGain;
-
-  const poolCap = getMasteryPoolCap(skill);
-  const poolGain = Math.round(masteryGain * (prevMasteryLevel >= MAX_LEVEL ? 0.5 : 0.28));
-  const nextPoolXp = Math.min(poolCap, prevSkill.masteryPoolXp + poolGain);
-
-  return {
-    ...state.skills,
-    [skill]: {
-      xp: nextXp,
-      masteryPoolXp: nextPoolXp,
-      mastery: {
-        ...prevSkill.mastery,
-        [actionId]: nextMasteryXp,
-      },
-    },
-  };
 }
 
 function awardCombatSkillXp(
@@ -196,17 +145,6 @@ function pushCombatLog(
   };
   const next = [nextEntry, ...log];
   return next.length > 40 ? next.slice(0, 40) : next;
-}
-
-function consumeSkillConsumableCharge(
-  state: GameState,
-  skill: EquipableSkillId,
-  inventory: Record<string, number>
-): Record<string, number> {
-  const consId = state.skillEquipment[skill]?.consumable;
-  if (!consId) return inventory;
-  if ((inventory[consId] ?? 0) <= 0) return inventory;
-  return removeItemFromInventory(inventory, consId, 1);
 }
 
 function processAutoBreakthroughForPath(
@@ -542,7 +480,7 @@ export function tickGameState(
     };
   }
 
-  // === SOUL FORGING (3-Path System: Inner Abyss / Spirit Charting / Will Tempering) ===
+  // Soul Forging owns its combat, clone and recovery clocks.
   if (active.type === 'soulCultivation') {
     state = tickSoulForging(state, deltaMs, events, rng);
     return { state, events };
@@ -1028,29 +966,6 @@ export function tickGameState(
         qiBarrierRebuilding = false;
       }
     }
-    let inventory = state.inventory;
-    let unlockedBodyManuals = [...(state.unlockedBodyManuals ?? [STARTER_BODY_MANUAL_ID])];
-    let unlockedQiManuals = [...(state.unlockedQiManuals ?? [STARTER_QI_MANUAL_ID])];
-    let spiritStones = state.spiritStones;
-    let activeArrayAuras = getEffectiveActiveFormations(state);
-    let arrayToolEngravings = { ...(state.arrayToolEngravings ?? {}) };
-    let loadouts = state.loadouts;
-    const equippedToolInfo = getEquippedArrayToolInfo(state);
-    let slaughterTokens = state.slaughterTokens ?? 0;
-    let slaughterTasksByMaster = { ...state.slaughterTasksByMaster };
-    let slaughterTask = state.slaughterTask ? { ...state.slaughterTask } : null;
-    const paths = {
-      cultivation: { ...state.paths.cultivation },
-      body: { ...state.paths.body },
-      soul: { ...state.paths.soul },
-    };
-    let skills = state.skills;
-    let stats = {
-      ...state.stats,
-      monsterKills: { ...state.stats.monsterKills },
-      itemsObtained: { ...state.stats.itemsObtained },
-    };
-
     if (combat.respawnRemainingMs > 0) {
       combat.respawnRemainingMs = Math.max(0, combat.respawnRemainingMs - deltaMs);
       if (combat.respawnRemainingMs === 0) {
@@ -1072,6 +987,20 @@ export function tickGameState(
         events,
       };
     }
+
+    let inventory = state.inventory;
+    let unlockedBodyManuals = state.unlockedBodyManuals ?? [STARTER_BODY_MANUAL_ID];
+    let unlockedQiManuals = state.unlockedQiManuals ?? [STARTER_QI_MANUAL_ID];
+    let spiritStones = state.spiritStones;
+    let activeArrayAuras = combatStats.effectiveActiveFormations;
+    let arrayToolEngravings = state.arrayToolEngravings ?? {};
+    let loadouts = state.loadouts;
+    const equippedToolInfo = getEquippedArrayToolInfo(state);
+    let slaughterTokens = state.slaughterTokens ?? 0;
+    let slaughterTasksByMaster = state.slaughterTasksByMaster;
+    let slaughterTask = state.slaughterTask;
+    let skills = state.skills;
+    const stats = { ...state.stats };
 
     combat.playerAttackElapsedMs += deltaMs;
     combat.enemyAttackElapsedMs += deltaMs;
@@ -1317,7 +1246,10 @@ export function tickGameState(
       if (combat.enemyHp <= 0) {
         combat.killsThisSession += 1;
         stats.totalMonstersSlain += 1;
-        stats.monsterKills[monster.id] = (stats.monsterKills[monster.id] ?? 0) + 1;
+        stats.monsterKills = {
+          ...stats.monsterKills,
+          [monster.id]: (stats.monsterKills[monster.id] ?? 0) + 1,
+        };
 
         // Mastery Guild combat telemetry (style, level bracket, enemy style, zone category, stance, boss)
         const stKey = combatStats.weaponStyle;
@@ -1388,6 +1320,7 @@ export function tickGameState(
         // 4) Area-Based Slaughter Master Task Progress, Auto-Slaughter & Completion!
         //    Slaughter Path XP is awarded upon COMPLETING Slaughter Tasks!
         if (matchingMaster) {
+          slaughterTasksByMaster = { ...slaughterTasksByMaster };
           const curTask = { ...slaughterTasksByMaster[matchingMaster.id] };
           curTask.killedCount += 1;
 
@@ -1445,7 +1378,7 @@ export function tickGameState(
             }
           }
         } else if (slaughterTask && slaughterTask.monsterId === monster.id) {
-          slaughterTask.killedCount += 1;
+          slaughterTask = { ...slaughterTask, killedCount: slaughterTask.killedCount + 1 };
 
           if (slaughterTask.killedCount >= slaughterTask.targetCount) {
             const totalTaskXp = Math.round(
@@ -1486,6 +1419,7 @@ export function tickGameState(
 
         const droppedNames: string[] = [];
         const maxSlots = getMaxInventorySlots(state);
+        stats.itemsObtained = { ...stats.itemsObtained };
         for (const drop of monster.drops) {
           const itemDef = getItem(drop.itemId);
           // Body Refining Manuals are one-time unlocks: once obtained, skip loot roll & never consume a Spatial Ring slot
@@ -1550,6 +1484,7 @@ export function tickGameState(
                 events.push({
                   id: `rare-${drop.itemId}-${Date.now()}-${Math.random()}`,
                   kind: 'rare_drop',
+                  itemId: drop.itemId,
                   title: `Treasure Dropped: ${itemDef.name}!`,
                   detail: `Claimed from ${monster.name}.`,
                 });
@@ -1711,7 +1646,6 @@ export function tickGameState(
               slaughterTokens,
               slaughterTasksByMaster,
               slaughterTask,
-              paths,
               skills,
               stats,
               activeAction: { type: 'idle' },
@@ -1746,7 +1680,6 @@ export function tickGameState(
         slaughterTokens,
         slaughterTasksByMaster,
         slaughterTask,
-        paths,
         skills,
         stats,
         activeAction: { type: 'combat', combat },

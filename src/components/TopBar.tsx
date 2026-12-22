@@ -2,15 +2,10 @@ import React, { useEffect, useState } from 'react';
 import { Gem, Menu, Save, Square, Swords, Trophy, Wrench } from 'lucide-react';
 import { getBodyTrainingMethod } from '../data/bodyRefining';
 import { getMonster } from '../data/combat';
-import {
-  getInnerAbyssTierForLayer,
-  getSoulForgingGlobalBonuses,
-  SOUL_SEAS,
-  WILL_STANCE_META,
-  WILL_TEMPERING_TIERS,
-} from '../data/soulForging';
+import { SOUL_SUBPATH_META } from '../data/soulForging';
+import { abyssEncounter } from '../engine/soulForging';
 import { getConstellation } from '../data/divination';
-import { getMasteryGuildSummary } from '../data/masteryGuild';
+import { getMasteryProgress } from '../data/masteryGuild';
 import { QUESTS } from '../data/quests';
 import { isWorldRealmUnlocked, WORLD_REALMS } from '../data/realms';
 import { getRecipe } from '../data/recipes';
@@ -19,7 +14,6 @@ import {
   getActionModifiers,
   getBodyRefiningModifiers,
   getMaxInventorySlots,
-  getPlayerCombatStats,
   getUsedInventorySlots,
 } from '../engine/modifiers';
 import { getActiveQuestStatus } from '../engine/quests';
@@ -106,7 +100,7 @@ const LevelRing: React.FC<{ level: number; max?: number | null; pct: number; col
 };
 
 export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileMenu }) => {
-  const { state, activeView, setActiveView, onStopAction, onSaveNow } = useGame();
+  const { state, combatStats, activeView, setActiveView, onStopAction, onSaveNow } = useGame();
   const [masteryOpen, setMasteryOpen] = useState(false);
   const [lastActivity, setLastActivity] = useState<{ mode: 'combat' | 'skill'; skill: SkillId }>({
     mode: 'skill',
@@ -128,13 +122,12 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileMenu }) => {
         ? { mode: 'skill', skill: VIEW_SKILL_MAP[activeView]! }
         : lastActivity;
 
-  const currentMasterySummary = getMasteryGuildSummary(state, masteryTarget.skill);
+  const { currentRank } = getMasteryProgress(state, masteryTarget.skill);
 
   const worldDef = WORLD_REALMS[state.worldRealm];
   const usedSlots = getUsedInventorySlots(state);
   const maxSlots = getMaxInventorySlots(state);
   const questStatus = getActiveQuestStatus(state);
-  const combatStats = getPlayerCombatStats(state);
 
   // Resolve currently active task metadata
   let runningText = '';
@@ -143,7 +136,11 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileMenu }) => {
   let runningCombat = false;
 
   const act = state.activeAction;
-  if (act.type === 'bodyCultivation') {
+  if (state.soulForging.injured && act.type === 'idle') {
+    runningText = 'Soul Injury • Meditate to recover';
+    runningView = 'soulCultivation';
+    runningPct = state.soulForging.damage;
+  } else if (act.type === 'bodyCultivation') {
     const method = getBodyTrainingMethod(act.actionId);
     if (method) {
       const mods = getBodyRefiningModifiers(state, method);
@@ -163,35 +160,12 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileMenu }) => {
   } else if (act.type === 'soulCultivation') {
     const sf = state.soulForging;
     if (act.subPath === 'innerAbyss') {
-      const ia = sf.innerAbyss;
-      if (ia.recoveryRemainingMs > 0) {
-        runningText = `Inner Abyss: Recovering (${(ia.recoveryRemainingMs / 1000).toFixed(1)}s)`;
-        runningPct = Math.max(0, 100 - (ia.recoveryRemainingMs / 6000) * 100);
-      } else {
-        const layer = Math.max(1, ia.currentLayer || ia.startingCheckpoint);
-        const tier = getInnerAbyssTierForLayer(layer);
-        runningText = `Inner Abyss: Layer ${layer}`;
-        runningPct = Math.min(100, (act.elapsedMs / Math.max(1, tier.baseLayerMs)) * 100);
-      }
-    } else if (act.subPath === 'spiritCharting') {
-      const sc = sf.spiritCharting;
-      const sea = SOUL_SEAS[sc.harvestingSeaId ?? sc.activeSeaId];
-      const tile = act.targetTileKey ? sea.tileMap[act.targetTileKey] : null;
-      const sfBonuses = getSoulForgingGlobalBonuses(state);
-      const mods = getActionModifiers(state, 'soulCultivation', 'soul_global', 2500);
-      const spd = 1 - Math.min(72, mods.speedReductionPct + sfBonuses.surveySpeedPct) / 100;
-      const dur = sc.harvestingTileKey
-        ? Math.max(900, sea.lotusHarvestMs * spd)
-        : Math.max(850, (tile?.surveyMs ?? 2400) * spd);
-      runningText = sc.harvestingTileKey
-        ? `Spirit Charting: ${tile?.label ?? 'Harvesting'}`
-        : `Spirit Charting: ${tile?.label ?? sea.name}`;
-      runningPct = Math.min(100, (act.elapsedMs / Math.max(1, dur)) * 100);
+      const a = sf.innerAbyss;
+      runningText = `Inner Abyss • L${a.currentLayer}`;
+      runningPct = 100 * (1 - a.hp / abyssEncounter(a).maxHp);
     } else {
-      const wt = sf.willTempering;
-      const tier = WILL_TEMPERING_TIERS[wt.activeTier];
-      runningText = `Will Tempering: ${WILL_STANCE_META[wt.stance].name} (${Math.round(wt.pressure)}%)`;
-      runningPct = Math.min(100, (act.elapsedMs / Math.max(1, tier.tickMs)) * 100);
+      runningText = `${SOUL_SUBPATH_META[act.subPath].name} • ${Math.ceil(sf.damage)} Soul Damage`;
+      runningPct = act.subPath === 'meditation' ? 100 - sf.damage : sf.damage;
     }
     runningView = 'soulCultivation';
   } else if (act.type === 'qiCultivation') {
@@ -435,7 +409,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileMenu }) => {
                 />
               </div>
             </div>
-            <button
+            {!state.soulForging.injured && <button
               type="button"
               className="btn btn-xs btn-ghost"
               style={{ padding: 3 }}
@@ -448,7 +422,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileMenu }) => {
               aria-label="Stop active task"
             >
               <Square size={11} />
-            </button>
+            </button>}
           </div>
         )}
       </div>
@@ -469,8 +443,8 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileMenu }) => {
         >
           <Trophy size={15} color="#f5c85c" />
           <span className="m2-util-label">Mastery</span>
-          <span className="m2-util-sub" style={{ color: currentMasterySummary.currentRank.color }}>
-            {masteryTarget.mode === 'combat' ? 'Combat' : currentMasterySummary.currentRank.label}
+          <span className="m2-util-sub" style={{ color: currentRank.color }}>
+            {masteryTarget.mode === 'combat' ? 'Combat' : currentRank.label}
           </span>
         </button>
 

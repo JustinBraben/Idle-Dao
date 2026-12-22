@@ -126,6 +126,12 @@ export const DivinationView: React.FC = () => {
                     Attune ({offer.moteCost} Motes)
                   </button>
                 </div>
+                {offer.fateShard && (
+                  <button className="btn btn-xs" disabled={!lvlOk || !state.inventory[offer.fateShard]}
+                    onClick={() => onAttuneDivinationOmen(offer.itemId, true)}>
+                    Attune with {ITEMS[offer.fateShard].name} ({state.inventory[offer.fateShard] ?? 0} owned)
+                  </button>
+                )}
               </div>
             );
           })}

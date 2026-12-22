@@ -22,20 +22,24 @@ import {
 import { FORMATION_ROLE_META, getCombatArrayAura } from '../data/combatAuras';
 import { formatItemCategory, ITEMS, RARITY_META } from '../data/items';
 import { getItemUsageInfo, ItemActivityTag } from '../data/itemSources';
-import { WORLD_REALMS } from '../data/realms';
+import { QI_MEDITATION_THEME_META } from '../data/qiCultivation';
+import { getPathStage, WORLD_REALMS } from '../data/realms';
 import { getSkillLoadout } from '../data/skillGear';
 import { SKILLS } from '../data/skills';
 import {
   getAllItemRequirements,
   getArrayToolSlots,
+  getCombatEquipSlot,
   getCompanionCombatScaling,
+  getQiTrainingPreview,
+  getSkillEquipSlot,
   getSkillLevel,
   isBodyManualUnlocked,
   isQiManualUnlocked,
 } from '../engine/modifiers';
 import { formatNumber, formatSecondsDecimal } from '../engine/xp';
 import {
-  EquipmentSlot,
+  EquipableSkillId,
   GameState,
   ItemDef,
   ItemEquipSlot,
@@ -139,49 +143,48 @@ function getSlotLabel(item: ItemDef): string {
   return formatItemCategory(item.category);
 }
 
-function resolveComparedItem(
+export function nextComparisonLoadout(loadouts: GameState['loadouts'], current: number): number {
+  const next = loadouts.findIndex((loadout, index) => index > current && loadout.unlocked);
+  return next >= 0 ? next : loadouts.findIndex((loadout) => loadout.unlocked);
+}
+
+export function resolveComparedItem(
   state: GameState,
   item: ItemDef,
-  compareLoadoutIndex: number
-): { comparedItem: ItemDef | null; loadoutLabel: string; canCycleLoadouts: boolean } {
+  compareLoadoutIndex: number,
+  universalSkill?: EquipableSkillId
+) {
   if (item.slot) {
-    const unlockedLoadouts = state.loadouts.filter((l) => l.unlocked);
     const loadout =
       state.loadouts[compareLoadoutIndex] ??
       state.loadouts[state.activeLoadoutIndex] ??
       state.loadouts[0];
-    let targetSlot: EquipmentSlot;
-    if (item.slot === 'utility') {
-      targetSlot = loadout.equipped.utility1
-        ? 'utility1'
-        : loadout.equipped.utility2
-          ? 'utility2'
-          : loadout.equipped.utility3
-            ? 'utility3'
-            : 'utility1';
-    } else {
-      targetSlot = item.slot;
-    }
+    const targetSlot = getCombatEquipSlot(item.slot, loadout.equipped, state.unlockedUtilitySlots);
     const equippedId = loadout.equipped[targetSlot];
     return {
+      slot: targetSlot,
+      slotLabel: item.slot === 'utility' ? `Utility ${targetSlot.slice(-1)}` : getSlotLabel(item),
       comparedItem: equippedId ? ITEMS[equippedId] ?? null : null,
       loadoutLabel: loadout.name,
-      canCycleLoadouts: unlockedLoadouts.length > 1,
+      canCycleLoadouts: state.loadouts.some((l) => l.unlocked && l !== loadout),
     };
   }
 
-  if (item.skillGearSlot && item.skillGearSkill && item.skillGearSkill !== 'all') {
-    const skLoadout = getSkillLoadout(state, item.skillGearSkill);
-    const skSlot = item.skillGearSlot === 'utility' ? 'utility1' : item.skillGearSlot;
+  const skill = item.skillGearSkill === 'all' ? universalSkill : item.skillGearSkill;
+  if (item.skillGearSlot && skill) {
+    const skLoadout = getSkillLoadout(state, skill);
+    const skSlot = getSkillEquipSlot(item.skillGearSlot, skLoadout, state.unlockedSkillUtilitySlots);
     const equippedId = skLoadout[skSlot];
     return {
+      slot: skSlot,
+      slotLabel: item.skillGearSlot === 'utility' ? `Utility ${skSlot.slice(-1)}` : SKILL_SLOT_LABEL[item.skillGearSlot],
       comparedItem: equippedId ? ITEMS[equippedId] ?? null : null,
-      loadoutLabel: `${SKILLS[item.skillGearSkill].name} Gear`,
+      loadoutLabel: `${SKILLS[skill].name} Gear`,
       canCycleLoadouts: false,
     };
   }
 
-  return { comparedItem: null, loadoutLabel: 'Equipped', canCycleLoadouts: false };
+  return { slot: null, slotLabel: getSlotLabel(item), comparedItem: null, loadoutLabel: 'Equipped', canCycleLoadouts: false };
 }
 
 interface StatCellProps {
@@ -250,16 +253,8 @@ export const ItemHoverTooltip: React.FC<ItemHoverTooltipProps> = ({ hovered, sta
           e.target instanceof HTMLTextAreaElement
         )
       ) {
-        const unlockedIndices = state.loadouts
-          .map((l, idx) => (l.unlocked ? idx : -1))
-          .filter((idx) => idx >= 0);
-        if (unlockedIndices.length > 1) {
-          e.preventDefault();
-          setCompareLoadoutIndex((prev) => {
-            const curPos = unlockedIndices.indexOf(prev);
-            return unlockedIndices[(curPos + 1) % unlockedIndices.length];
-          });
-        }
+        e.preventDefault();
+        setCompareLoadoutIndex((prev) => nextComparisonLoadout(state.loadouts, prev));
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
@@ -293,7 +288,9 @@ export const ItemHoverTooltip: React.FC<ItemHoverTooltipProps> = ({ hovered, sta
   const usage = item ? getItemUsageInfo(item.id) : null;
   const maxSourceIcons = usage ? Math.max(usage.foundIn.length, usage.usedIn.length) : 0;
 
-  const compactW = Math.max(326, 178 + maxSourceIcons * 24);
+  const compactW = item?.qiManual || item?.bodyManual || item?.mindScripture
+    ? Math.min(430, getScaledViewport().vw - 24)
+    : Math.max(326, 178 + maxSourceIcons * 24);
   const expandedW = compactW + 470;
 
   useLayoutEffect(() => {
@@ -328,14 +325,30 @@ export const ItemHoverTooltip: React.FC<ItemHoverTooltipProps> = ({ hovered, sta
   const rar = RARITY_META[item.rarity];
   const manualUnlocked = Boolean(
     (item.bodyManual && isBodyManualUnlocked(state, item.id)) ||
-      (item.qiManual && isQiManualUnlocked(state, item.id))
+      (item.qiManual && isQiManualUnlocked(state, item.id)) ||
+      (item.mindScripture && state.soulForging.scriptures.includes(item.id))
   );
+  const qiPreview = manualUnlocked && item.qiManual
+    ? getQiTrainingPreview(state, item.qiManual.actionId)
+    : null;
   const ownedQty =
-    item.bodyManual || item.qiManual ? (manualUnlocked ? 1 : 0) : state.inventory[item.id] ?? 0;
+    item.bodyManual || item.qiManual || item.mindScripture ? (manualUnlocked ? 1 : 0) : state.inventory[item.id] ?? 0;
   const discovered =
     manualUnlocked || ownedQty > 0 || (state.stats.itemsObtained[item.id] ?? 0) > 0;
   const allReqs = getAllItemRequirements(item);
   const cleanedDesc = stripInlineStatParenthetical(item.description);
+  const scripture = item.mindScripture;
+  const scriptureEffects = scripture ? [
+    `+${scripture.recovery}% Meditation recovery`,
+    scripture.success && `+${scripture.success}% Projection success`,
+    scripture.dps && `+${scripture.dps}% Abyss DPS`,
+    scripture.flatDR && `−${scripture.flatDR} Soul Damage`,
+    scripture.reform && `−${scripture.reform}% re-form time`,
+    scripture.reflect && `+${scripture.reflect}% Deflect damage`,
+    scripture.lockReduction && `−${scripture.lockReduction}s Mind Lock cooldown`,
+    scripture.failureDR && `−${scripture.failureDR}% failure damage`,
+    scripture.allDR && `−${scripture.allDR}% all Soul Damage`,
+  ].filter(Boolean) : [];
 
   const slottedToolSlots =
     item.arrayToolType === 'slotted_tool' ? getArrayToolSlots(state, item.id) : null;
@@ -348,43 +361,9 @@ export const ItemHoverTooltip: React.FC<ItemHoverTooltipProps> = ({ hovered, sta
   const nonEquipBadges: string[] = [];
   if (!equippable) {
     if (item.healAmount) nonEquipBadges.push(`Heals +${formatNumber(item.healAmount)} Vitality`);
-    if (item.qiGain) nonEquipBadges.push(`+${formatNumber(item.qiGain)} Essence`);
+    if (item.qiGain) nonEquipBadges.push(`+${formatNumber(item.qiGain)} ${item.qiPath === 'soul' ? 'Soul Forging XP' : 'Essence'}`);
     if (item.breakthroughBonus) nonEquipBadges.push(`+${item.breakthroughBonus}% Breakthrough`);
   }
-
-  // Comparison target for Shift-held Detailed Stats panel
-  const { comparedItem, loadoutLabel, canCycleLoadouts } = showDetailedCompare
-    ? resolveComparedItem(state, item, compareLoadoutIndex)
-    : { comparedItem: null, loadoutLabel: '', canCycleLoadouts: false };
-  const isSameAsCompared = Boolean(comparedItem && comparedItem.id === item.id);
-  const showDiff = !isSameAsCompared;
-
-  const s = item.stats ?? {};
-  const cs = comparedItem?.stats ?? {};
-  const showWeaponRow = Boolean(
-    item.slot === 'mainHand' ||
-      s.attackIntervalMs !== undefined ||
-      cs.attackIntervalMs !== undefined
-  );
-  const showArraySection = Boolean(
-    item.slot === 'arrayPlate' ||
-      comparedItem?.slot === 'arrayPlate' ||
-      s.formationPreservationPct ||
-      cs.formationPreservationPct
-  );
-  const showSkillStats = Boolean(
-    item.skillGearSlot ||
-      s.skillSpeedBonus ||
-      cs.skillSpeedBonus ||
-      s.doubleYieldBonus ||
-      cs.doubleYieldBonus ||
-      s.preservationBonus ||
-      cs.preservationBonus ||
-      s.xpBonusPct ||
-      cs.xpBonusPct ||
-      s.meditationQiBonus ||
-      cs.meditationQiBonus
-  );
 
   // Initial safe fallback before layout measurement kicks in
   const { vw, vh } = getScaledViewport();
@@ -424,11 +403,9 @@ export const ItemHoverTooltip: React.FC<ItemHoverTooltipProps> = ({ hovered, sta
           >
             <ItemGlyph icon={item.icon} size={28} color={rar.color} />
           </div>
-          <div className="m2-tooltip-meta-stat">
+          <div className="m2-tooltip-meta-stats">
             <Package size={12} color="#f5c85c" />
             <span className="mono">{formatNumber(ownedQty)}</span>
-          </div>
-          <div className="m2-tooltip-meta-stat">
             <Award size={12} color="#f59e0b" />
             {discovered ? (
               <Check size={13} color="#34d399" strokeWidth={3} />
@@ -587,10 +564,29 @@ export const ItemHoverTooltip: React.FC<ItemHoverTooltipProps> = ({ hovered, sta
             );
           })()}
 
+          {scripture && (
+            <div className="m2-tooltip-array-box">
+              <div className="m2-tooltip-array-title m2-manual-tooltip-title">
+                <span style={{ color: scripture.accentColor }}>
+                  Mind Scripture • Tier {scripture.tier} (Req Lv {scripture.levelReq})
+                </span>
+                <span style={{ color: manualUnlocked ? '#6ee7b7' : 'var(--text-muted)' }}>
+                  {manualUnlocked ? 'Unlocked' : 'Locked'}
+                </span>
+              </div>
+              <div className="m2-tooltip-effects">
+                {scriptureEffects.map(effect => (
+                  <span className="m2-tooltip-effect-pill" key={effect}>{effect}</span>
+                ))}
+              </div>
+              <div className="m2-manual-source">{scripture.sourceHint}</div>
+            </div>
+          )}
+
           {/* Body Refining Manual Stats */}
           {item.bodyManual && (
             <div className="m2-tooltip-array-box">
-              <div className="m2-tooltip-array-title">
+              <div className="m2-tooltip-array-title m2-manual-tooltip-title">
                 <span>Body Manual • Tier {item.bodyManual.tier} (Req Lv {item.bodyManual.levelReq})</span>
                 <span style={{ color: manualUnlocked ? '#6ee7b7' : 'var(--text-muted)' }}>
                   {manualUnlocked ? 'Unlocked' : 'One-Time Drop'}
@@ -612,13 +608,14 @@ export const ItemHoverTooltip: React.FC<ItemHoverTooltipProps> = ({ hovered, sta
                   </div>
                 ) : null;
               })()}
+              <div className="m2-manual-source">{item.bodyManual.sourceHint}</div>
             </div>
           )}
 
           {/* Qi Cultivation Manual Stats */}
           {item.qiManual && (
             <div className="m2-tooltip-array-box">
-              <div className="m2-tooltip-array-title">
+              <div className="m2-tooltip-array-title m2-manual-tooltip-title">
                 <span style={{ color: item.qiManual.accentColor }}>
                   Qi Manual • Tier {item.qiManual.tier} (Req Lv {item.qiManual.levelReq})
                 </span>
@@ -626,9 +623,24 @@ export const ItemHoverTooltip: React.FC<ItemHoverTooltipProps> = ({ hovered, sta
                   {manualUnlocked ? 'Unlocked' : 'One-Time Unlock'}
                 </span>
               </div>
-              <div style={{ fontSize: 10, color: 'var(--text-secondary)', marginTop: 2 }}>
-                {item.qiManual.sourceHint}
-              </div>
+              {qiPreview?.mods && (
+                <>
+                  <div style={{ fontSize: 11, color: item.qiManual.accentColor }}>
+                    {QI_MEDITATION_THEME_META[item.qiManual.animationTheme].label}
+                  </div>
+                  <div className="m2-tooltip-effects">
+                    <span className="m2-tooltip-effect-pill">+{formatNumber(qiPreview.qiGain)} Qi</span>
+                    <span className="m2-tooltip-effect-pill">+{formatNumber(qiPreview.xpGain)} XP</span>
+                    <span className="m2-tooltip-effect-pill">{formatSecondsDecimal(qiPreview.mods.intervalMs)} / cycle</span>
+                  </div>
+                  {item.qiManual.minPathStageIndex > 0 && (
+                    <div className="m2-manual-source">
+                      Requires {getPathStage('cultivation', item.qiManual.minPathStageIndex).fullTitle}
+                    </div>
+                  )}
+                </>
+              )}
+              <div className="m2-manual-source">{item.qiManual.sourceHint}</div>
             </div>
           )}
 
@@ -726,261 +738,294 @@ export const ItemHoverTooltip: React.FC<ItemHoverTooltipProps> = ({ hovered, sta
         </div>
       </div>
 
-      {/* RIGHT PANEL: Hold [Shift] Detailed Stats & Equipment Comparison (Matches Image 2!) */}
       {showDetailedCompare && (
-        <div className="m2-equip-compare-panel" style={{ width: 462 }}>
-          <div className="m2-cmp-header">
-            <span style={{ color: 'var(--text-secondary)' }}>Comparing to:</span>
-            {comparedItem ? (
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 5,
-                  color: RARITY_META[comparedItem.rarity].color,
-                  fontWeight: 700,
-                }}
-              >
-                <ItemGlyph
-                  icon={comparedItem.icon}
-                  size={13}
-                  color={RARITY_META[comparedItem.rarity].color}
-                />
-                {comparedItem.name}
-              </span>
-            ) : (
-              <span style={{ color: '#94a3b8', fontWeight: 700 }}>
-                Empty ({getSlotLabel(item)})
-              </span>
-            )}
-            <span className="m2-cmp-loadout-note">
-              {canCycleLoadouts
-                ? `(${loadoutLabel} - Press Q to cycle)`
-                : `(${loadoutLabel})`}
-            </span>
-          </div>
-
-          <div className="m2-cmp-cols">
-            {/* LEFT COLUMN: Weapon / Offense / Qi / Formations */}
-            <div className="m2-cmp-col">
-              {showWeaponRow && (
-                <div className="m2-cmp-section">
-                  <div className="m2-cmp-sec-title">Weapon</div>
-                  <div className="m2-cmp-grid-2">
-                    <StatCell
-                      label="Attack Interval"
-                      value={(s.attackIntervalMs ?? 2600) / 1000}
-                      comparedValue={(cs.attackIntervalMs ?? 2600) / 1000}
-                      suffix="s"
-                      decimals={2}
-                      lowerIsBetter
-                      showDiff={showDiff}
-                    />
-                    <div className="m2-cmp-cell">
-                      <div className="m2-cmp-cell-label">Style</div>
-                      <div className="m2-cmp-cell-val" style={{ color: '#38bdf8' }}>
-                        {item.weaponStyle ? WEAPON_STYLE_LABEL[item.weaponStyle] : 'General'}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              <div className="m2-cmp-section">
-                <div className="m2-cmp-sec-title">Offensive Stats</div>
-                <div className="m2-cmp-grid-2">
-                  <StatCell
-                    label="Attack"
-                    value={s.attack ?? 0}
-                    comparedValue={cs.attack ?? 0}
-                    showDiff={showDiff}
-                  />
-                  <StatCell
-                    label="Might"
-                    value={s.strength ?? 0}
-                    comparedValue={cs.strength ?? 0}
-                    showDiff={showDiff}
-                  />
-                  <StatCell
-                    label="Crit Chance"
-                    value={s.critChance ?? 0}
-                    comparedValue={cs.critChance ?? 0}
-                    suffix="%"
-                    showDiff={showDiff}
-                  />
-                  <StatCell
-                    label="Crit Damage"
-                    value={s.critDamagePct ?? 0}
-                    comparedValue={cs.critDamagePct ?? 0}
-                    suffix="%"
-                    showDiff={showDiff}
-                  />
-                </div>
-              </div>
-
-              <div className="m2-cmp-section">
-                <div className="m2-cmp-sec-title">Qi &amp; Companion</div>
-                <div className="m2-cmp-grid-2">
-                  <StatCell
-                    label="Qi Might"
-                    value={s.qiMightPct ?? 0}
-                    comparedValue={cs.qiMightPct ?? 0}
-                    suffix="%"
-                    showDiff={showDiff}
-                  />
-                  <StatCell
-                    label="Qi Pool"
-                    value={s.qiPool ?? 0}
-                    comparedValue={cs.qiPool ?? 0}
-                    showDiff={showDiff}
-                  />
-                  <StatCell
-                    label="Qi Recovery"
-                    value={s.qiRegen ?? 0}
-                    comparedValue={cs.qiRegen ?? 0}
-                    suffix="/s"
-                    decimals={1}
-                    showDiff={showDiff}
-                  />
-                  <StatCell
-                    label="Companion Dmg"
-                    value={s.puppetBonusDamage ?? 0}
-                    comparedValue={cs.puppetBonusDamage ?? 0}
-                    showDiff={showDiff}
-                  />
-                </div>
-              </div>
-
-              {showArraySection && (
-                <div className="m2-cmp-section">
-                  <div className="m2-cmp-sec-title">Array &amp; Formations</div>
-                  <div className="m2-cmp-grid-2">
-                    <StatCell
-                      label="Formation Slots"
-                      value={item.formationSlots ?? 0}
-                      comparedValue={comparedItem?.formationSlots ?? 0}
-                      showDiff={showDiff}
-                    />
-                    <StatCell
-                      label="Form. Preserve"
-                      value={s.formationPreservationPct ?? 0}
-                      comparedValue={cs.formationPreservationPct ?? 0}
-                      suffix="%"
-                      showDiff={showDiff}
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* RIGHT COLUMN: Defense / Qi Barrier / Utility & Skill Bonuses */}
-            <div className="m2-cmp-col">
-              <div className="m2-cmp-section">
-                <div className="m2-cmp-sec-title">Defense &amp; Vitality</div>
-                <div className="m2-cmp-grid-2">
-                  <StatCell
-                    label="Flat Armor"
-                    value={s.defense ?? 0}
-                    comparedValue={cs.defense ?? 0}
-                    showDiff={showDiff}
-                  />
-                  <StatCell
-                    label="Base DR"
-                    value={s.damageReduction ?? 0}
-                    comparedValue={cs.damageReduction ?? 0}
-                    suffix="%"
-                    showDiff={showDiff}
-                  />
-                  <StatCell
-                    label="Base HP"
-                    value={s.maxHp ?? 0}
-                    comparedValue={cs.maxHp ?? 0}
-                    showDiff={showDiff}
-                  />
-                  <StatCell
-                    label="Qi Barrier"
-                    value={s.qiBarrier ?? 0}
-                    comparedValue={cs.qiBarrier ?? 0}
-                    showDiff={showDiff}
-                  />
-                </div>
-              </div>
-
-              <div className="m2-cmp-section">
-                <div className="m2-cmp-sec-title">Utility &amp; Cultivation</div>
-                <div className="m2-cmp-grid-2">
-                  <StatCell
-                    label="Combat Loot"
-                    value={s.combatLootBonusPct ?? 0}
-                    comparedValue={cs.combatLootBonusPct ?? 0}
-                    suffix="%"
-                    showDiff={showDiff}
-                  />
-                  <StatCell
-                    label="Path Essence"
-                    value={s.meditationQiBonus ?? 0}
-                    comparedValue={cs.meditationQiBonus ?? 0}
-                    suffix="%"
-                    showDiff={showDiff}
-                  />
-                  {showSkillStats && (
-                    <>
-                      <StatCell
-                        label="Skill Speed"
-                        value={s.skillSpeedBonus ?? 0}
-                        comparedValue={cs.skillSpeedBonus ?? 0}
-                        suffix="%"
-                        showDiff={showDiff}
-                      />
-                      <StatCell
-                        label="Double Yield"
-                        value={s.doubleYieldBonus ?? 0}
-                        comparedValue={cs.doubleYieldBonus ?? 0}
-                        suffix="%"
-                        showDiff={showDiff}
-                      />
-                      <StatCell
-                        label="Preservation"
-                        value={s.preservationBonus ?? 0}
-                        comparedValue={cs.preservationBonus ?? 0}
-                        suffix="%"
-                        showDiff={showDiff}
-                      />
-                      <StatCell
-                        label="Skill XP"
-                        value={s.xpBonusPct ?? 0}
-                        comparedValue={cs.xpBonusPct ?? 0}
-                        suffix="%"
-                        showDiff={showDiff}
-                      />
-                    </>
-                  )}
-                </div>
-              </div>
-
-              <div className="m2-cmp-footer-bar">
-                <div className="m2-cmp-footer-row">
-                  <span>Realm Tier</span>
-                  <strong style={{ color: WORLD_REALMS[item.worldRealm].color }}>
-                    {WORLD_REALMS[item.worldRealm].name}
-                  </strong>
-                </div>
-                {item.stats?.attackIntervalMs && !showWeaponRow && (
-                  <div className="m2-cmp-footer-row">
-                    <span>Speed Mod</span>
-                    <strong className="mono" style={{ color: '#34d399' }}>
-                      {formatSecondsDecimal(item.stats.attackIntervalMs)}
-                    </strong>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        </div>
+        <EquipmentComparison item={item} target={resolveComparedItem(state, item, compareLoadoutIndex)} />
       )}
     </div>
   );
 
   if (typeof document === 'undefined') return content;
   return createPortal(content, document.body);
+};
+
+export const EquipmentComparison: React.FC<{
+  item: ItemDef;
+  target: ReturnType<typeof resolveComparedItem>;
+  onCycle?: () => void;
+}> = ({ item, target, onCycle }) => {
+  const { comparedItem, loadoutLabel, canCycleLoadouts, slotLabel } = target;
+  const showDiff = comparedItem?.id !== item.id;
+  const s = item.stats ?? {};
+  const cs = comparedItem?.stats ?? {};
+  const isWeapon = item.slot === 'mainHand';
+  const baseInterval = isWeapon ? 2600 : 0;
+  const showWeaponRow = isWeapon || s.attackIntervalMs !== undefined || cs.attackIntervalMs !== undefined;
+  const showArraySection = Boolean(
+    item.slot === 'arrayPlate' || comparedItem?.slot === 'arrayPlate' ||
+    s.formationPreservationPct || cs.formationPreservationPct
+  );
+  const showSkillStats = Boolean(
+    item.skillGearSlot || s.skillSpeedBonus || cs.skillSpeedBonus || s.doubleYieldBonus ||
+    cs.doubleYieldBonus || s.preservationBonus || cs.preservationBonus || s.xpBonusPct ||
+    cs.xpBonusPct || s.meditationQiBonus || cs.meditationQiBonus
+  );
+
+  return (
+    <div className="m2-equip-compare-panel">
+      <div className="m2-cmp-header">
+        <span style={{ color: 'var(--text-secondary)' }}>Comparing to:</span>
+        {comparedItem ? (
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              color: RARITY_META[comparedItem.rarity].color,
+              fontWeight: 700,
+            }}
+          >
+            <ItemGlyph
+              icon={comparedItem.icon}
+              size={13}
+              color={RARITY_META[comparedItem.rarity].color}
+            />
+            {comparedItem.name}
+          </span>
+        ) : (
+          <span style={{ color: '#94a3b8', fontWeight: 700 }}>
+            Empty ({slotLabel})
+          </span>
+        )}
+        {canCycleLoadouts && onCycle ? (
+          <button type="button" className="btn btn-xs" onClick={onCycle}>
+            {loadoutLabel} · Cycle Loadouts (Q)
+          </button>
+        ) : (
+          <span className="m2-cmp-loadout-note">
+            {canCycleLoadouts ? `(${loadoutLabel} - Press Q to cycle)` : `(${loadoutLabel})`}
+          </span>
+        )}
+      </div>
+
+      <div className="m2-cmp-cols">
+        {/* LEFT COLUMN: Weapon / Offense / Qi / Formations */}
+        <div className="m2-cmp-col">
+          {showWeaponRow && (
+            <div className="m2-cmp-section">
+              <div className="m2-cmp-sec-title">{isWeapon ? 'Weapon' : 'Attack Speed'}</div>
+              <div className="m2-cmp-grid-2">
+                <StatCell
+                  label={isWeapon ? 'Attack Interval' : 'Interval Modifier'}
+                  value={(s.attackIntervalMs ?? baseInterval) / 1000}
+                  comparedValue={(cs.attackIntervalMs ?? baseInterval) / 1000}
+                  suffix="s"
+                  decimals={2}
+                  lowerIsBetter
+                  showDiff={showDiff}
+                />
+                {isWeapon && (
+                  <div className="m2-cmp-cell">
+                    <div className="m2-cmp-cell-label">Style</div>
+                    <div className="m2-cmp-cell-val" style={{ color: '#38bdf8' }}>
+                      {item.weaponStyle ? WEAPON_STYLE_LABEL[item.weaponStyle] : 'General'}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="m2-cmp-section">
+            <div className="m2-cmp-sec-title">Offensive Stats</div>
+            <div className="m2-cmp-grid-2">
+              <StatCell
+                label="Attack"
+                value={s.attack ?? 0}
+                comparedValue={cs.attack ?? 0}
+                showDiff={showDiff}
+              />
+              <StatCell
+                label="Might"
+                value={s.strength ?? 0}
+                comparedValue={cs.strength ?? 0}
+                showDiff={showDiff}
+              />
+              <StatCell
+                label="Crit Chance"
+                value={s.critChance ?? 0}
+                comparedValue={cs.critChance ?? 0}
+                suffix="%"
+                showDiff={showDiff}
+              />
+              <StatCell
+                label="Crit Damage"
+                value={s.critDamagePct ?? 0}
+                comparedValue={cs.critDamagePct ?? 0}
+                suffix="%"
+                showDiff={showDiff}
+              />
+            </div>
+          </div>
+
+          <div className="m2-cmp-section">
+            <div className="m2-cmp-sec-title">Qi &amp; Companion</div>
+            <div className="m2-cmp-grid-2">
+              <StatCell
+                label="Qi Might"
+                value={s.qiMightPct ?? 0}
+                comparedValue={cs.qiMightPct ?? 0}
+                suffix="%"
+                showDiff={showDiff}
+              />
+              <StatCell
+                label="Qi Pool"
+                value={s.qiPool ?? 0}
+                comparedValue={cs.qiPool ?? 0}
+                showDiff={showDiff}
+              />
+              <StatCell
+                label="Qi Recovery"
+                value={s.qiRegen ?? 0}
+                comparedValue={cs.qiRegen ?? 0}
+                suffix="/s"
+                decimals={1}
+                showDiff={showDiff}
+              />
+              <StatCell
+                label="Companion Dmg"
+                value={s.puppetBonusDamage ?? 0}
+                comparedValue={cs.puppetBonusDamage ?? 0}
+                showDiff={showDiff}
+              />
+            </div>
+          </div>
+
+          {showArraySection && (
+            <div className="m2-cmp-section">
+              <div className="m2-cmp-sec-title">Array &amp; Formations</div>
+              <div className="m2-cmp-grid-2">
+                <StatCell
+                  label="Formation Slots"
+                  value={item.formationSlots ?? 0}
+                  comparedValue={comparedItem?.formationSlots ?? 0}
+                  showDiff={showDiff}
+                />
+                <StatCell
+                  label="Form. Preserve"
+                  value={s.formationPreservationPct ?? 0}
+                  comparedValue={cs.formationPreservationPct ?? 0}
+                  suffix="%"
+                  showDiff={showDiff}
+                />
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* RIGHT COLUMN: Defense / Qi Barrier / Utility & Skill Bonuses */}
+        <div className="m2-cmp-col">
+          <div className="m2-cmp-section">
+            <div className="m2-cmp-sec-title">Defense &amp; Vitality</div>
+            <div className="m2-cmp-grid-2">
+              <StatCell
+                label="Flat Armor"
+                value={s.defense ?? 0}
+                comparedValue={cs.defense ?? 0}
+                showDiff={showDiff}
+              />
+              <StatCell
+                label="Base DR"
+                value={s.damageReduction ?? 0}
+                comparedValue={cs.damageReduction ?? 0}
+                suffix="%"
+                showDiff={showDiff}
+              />
+              <StatCell
+                label="Base HP"
+                value={s.maxHp ?? 0}
+                comparedValue={cs.maxHp ?? 0}
+                showDiff={showDiff}
+              />
+              <StatCell
+                label="Qi Barrier"
+                value={s.qiBarrier ?? 0}
+                comparedValue={cs.qiBarrier ?? 0}
+                showDiff={showDiff}
+              />
+            </div>
+          </div>
+
+          <div className="m2-cmp-section">
+            <div className="m2-cmp-sec-title">Utility &amp; Cultivation</div>
+            <div className="m2-cmp-grid-2">
+              <StatCell
+                label="Combat Loot"
+                value={s.combatLootBonusPct ?? 0}
+                comparedValue={cs.combatLootBonusPct ?? 0}
+                suffix="%"
+                showDiff={showDiff}
+              />
+              <StatCell
+                label="Path Essence"
+                value={s.meditationQiBonus ?? 0}
+                comparedValue={cs.meditationQiBonus ?? 0}
+                suffix="%"
+                showDiff={showDiff}
+              />
+              {(s.breakthroughBonusPct || cs.breakthroughBonusPct) ? (
+                <StatCell
+                  label="Breakthrough"
+                  value={s.breakthroughBonusPct ?? 0}
+                  comparedValue={cs.breakthroughBonusPct ?? 0}
+                  suffix="%"
+                  showDiff={showDiff}
+                />
+              ) : null}
+              {showSkillStats && (
+                <>
+                  <StatCell
+                    label="Skill Speed"
+                    value={s.skillSpeedBonus ?? 0}
+                    comparedValue={cs.skillSpeedBonus ?? 0}
+                    suffix="%"
+                    showDiff={showDiff}
+                  />
+                  <StatCell
+                    label="Double Yield"
+                    value={s.doubleYieldBonus ?? 0}
+                    comparedValue={cs.doubleYieldBonus ?? 0}
+                    suffix="%"
+                    showDiff={showDiff}
+                  />
+                  <StatCell
+                    label="Preservation"
+                    value={s.preservationBonus ?? 0}
+                    comparedValue={cs.preservationBonus ?? 0}
+                    suffix="%"
+                    showDiff={showDiff}
+                  />
+                  <StatCell
+                    label="Skill XP"
+                    value={s.xpBonusPct ?? 0}
+                    comparedValue={cs.xpBonusPct ?? 0}
+                    suffix="%"
+                    showDiff={showDiff}
+                  />
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="m2-cmp-footer-bar">
+            <div className="m2-cmp-footer-row">
+              <span>Realm Tier</span>
+              <strong style={{ color: WORLD_REALMS[item.worldRealm].color }}>
+                {WORLD_REALMS[item.worldRealm].name}
+              </strong>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 };

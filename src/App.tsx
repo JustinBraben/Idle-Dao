@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { ArtisanView } from './components/ArtisanView';
 import { BeastTamingView } from './components/BeastTamingView';
 import { CombatView } from './components/CombatView';
@@ -24,6 +24,7 @@ import { useViewportScale } from './utils/uiScale';
 const MainRouter: React.FC = () => {
   const { activeView } = useGame();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const closeMobileMenu = useCallback(() => setMobileMenuOpen(false), []);
 
   const renderView = () => {
     switch (activeView) {
@@ -76,10 +77,7 @@ const MainRouter: React.FC = () => {
     <div className="app-shell">
       <TopBar onOpenMobileMenu={() => setMobileMenuOpen((v) => !v)} />
       <div className="app-body">
-        <Sidebar
-          mobileOpen={mobileMenuOpen}
-          onCloseMobile={() => setMobileMenuOpen(false)}
-        />
+        <Sidebar mobileOpen={mobileMenuOpen} onCloseMobile={closeMobileMenu} />
         <div className="main-column">
           <main className="content-wrap">{renderView()}</main>
         </div>

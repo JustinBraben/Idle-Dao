@@ -1,11 +1,9 @@
 import { useLayoutEffect } from 'react';
 
-// Reference desktop canvas where TopBar, Sidebar, Combat Stage, Shop, Spatial Ring,
-// and all Melvor-style modals fit comfortably with zero wrapping or clipping.
-const REF_WIDTH = 1520;
+// Reserve the full content-wrap width plus the sidebar before scaling the desktop.
+const REF_WIDTH = 1520 + 218;
 const REF_HEIGHT = 960;
 const MOBILE_BREAKPOINT = 640;
-const MIN_SCALE = 0.45;
 const MAX_SCALE = 1.25;
 
 export interface UiRect {
@@ -20,12 +18,7 @@ export interface UiRect {
 let currentScale = 1;
 
 export function computeUiScale(viewportWidth: number, viewportHeight: number): number {
-  if (viewportWidth < MOBILE_BREAKPOINT) {
-    return 1;
-  }
-  const raw = Math.min(viewportWidth / REF_WIDTH, viewportHeight / REF_HEIGHT);
-  const clamped = Math.max(MIN_SCALE, Math.min(MAX_SCALE, raw));
-  return Math.round(clamped * 10000) / 10000;
+  return Math.min(viewportWidth / REF_WIDTH, viewportHeight / REF_HEIGHT, MAX_SCALE);
 }
 
 export function applyUiScale(): number {
@@ -36,7 +29,8 @@ export function applyUiScale(): number {
 
   const vw = Math.max(1, window.innerWidth);
   const vh = Math.max(1, window.innerHeight);
-  const scale = computeUiScale(vw, vh);
+  const mobileLayout = vw < MOBILE_BREAKPOINT && window.matchMedia('(pointer: coarse)').matches;
+  const scale = mobileLayout ? 1 : computeUiScale(vw, vh);
   currentScale = scale;
 
   const root = document.documentElement;
@@ -44,7 +38,7 @@ export function applyUiScale(): number {
   root.style.setProperty('--ui-scale', String(scale));
   root.style.setProperty('--app-w', `${(vw / scale).toFixed(2)}px`);
   root.style.setProperty('--app-h', `${(vh / scale).toFixed(2)}px`);
-  root.dataset.mobileLayout = vw < MOBILE_BREAKPOINT ? 'true' : 'false';
+  root.dataset.mobileLayout = String(mobileLayout);
   return scale;
 }
 

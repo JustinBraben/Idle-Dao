@@ -1,42 +1,76 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { Brain, Flame, Lock, Orbit, Shield, Swords, Zap } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowRight, Brain, Check, ChevronsUp, CirclePause, Crown, Dumbbell, Flame, Lock, Orbit, Shield, Swords, Zap } from 'lucide-react';
 import { ITEMS } from '../data/items';
 import { DAO_PATHS, getPathStage, WORLD_REALMS } from '../data/realms';
 import {
   abyssTier, getSoulForgingGlobalBonuses, PROJECTION_REALMS, SOUL_REALMS, SOUL_SUBPATH_META,
 } from '../data/soulForging';
 import {
-  abyssEncounter, abyssRequirement, cloneCount, deflectDamage, getSoulCap, getSoulStats,
-  missionPreview, missionRequirement, SoulStats,
+  abyssEncounter, abyssRequirement, cloneCount, cloneUpgradeBonuses, deflectDamage, getSoulCap, getSoulStats,
+  missionRequirement, SoulStats,
 } from '../engine/soulForging';
 import { formatNumber, getLevelProgress } from '../engine/xp';
 import { useGame } from '../state/GameContext';
 import type { AbyssStrike, SoulSubPathId } from '../types/game';
+import { AbyssGate, HeartDemonPortrait } from './HeartDemonPortrait';
+import { ItemGlyph, SkillIcon } from './Icons';
 import { ManualPicker } from './ManualPicker';
 import { PathProgressBar, PathStageHeader } from './PathProgress';
+import { ProjectionRealmCard } from './ProjectionRealmCard';
 import { MeditatingSilhouetteStage } from './QiMeditationChamber';
 import { RealmRoadmap } from './RealmRoadmap';
+import { SoulMeter } from './SoulMeter';
 import '../styles/soulForging.css';
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 
-function Meter({ value, max = 100, color, label, loop = false }: {
-  value: number; max?: number; color: string; label: string; loop?: boolean;
-}) {
-  const pct = Math.min(100, Math.max(0, value * 100 / max));
-  const fill = useRef<HTMLDivElement>(null);
-  const previous = useRef(pct);
-  useLayoutEffect(() => {
-    if (fill.current) {
-      fill.current.style.transitionDuration = loop && pct < previous.current ? '0s' : '';
-    }
-    previous.current = pct;
-  }, [pct, loop]);
+const CAP_TARGETS = {
+  body: { icon: Dumbbell, label: 'Body Refining' },
+  abyss: { icon: Flame, label: 'Inner Abyss' },
+  projection: { icon: Orbit, label: 'Projection' },
+  ascension: { icon: Crown, label: 'Ascend to' },
+};
 
+function SoulLimit({ level }: { level: number }) {
+  const { state } = useGame();
+  const cap = getSoulCap(state);
   return (
-    <div className="sf-meter" role="progressbar" aria-label={label} aria-valuenow={Math.round(pct)}>
-      <div ref={fill} key={label} style={{ transform: `scaleX(${pct / 100})`, background: color }} />
-    </div>
+    <section className="sf-limit" aria-label="Soul Forging level limit">
+      <div className="sf-limit-levels">
+        <div style={{ color: DAO_PATHS.body.color }}>
+          <SkillIcon skill="bodyCultivation" size={18} />
+          <span>Body Refining</span>
+          <b>Lv {cap.bodyLevel}</b>
+        </div>
+        <ArrowRight size={16} aria-hidden="true" />
+        <div style={{ color: DAO_PATHS.soul.color }}>
+          <SkillIcon skill="soulCultivation" size={18} />
+          <span>Soul limit</span>
+          <b>Lv {cap.bodyCap}</b>
+        </div>
+      </div>
+      <div className="sf-limit-goals">
+        {cap.requirements.length ? <>
+          <div className="sf-row">
+            <strong>To reach Soul Lv {Math.max(level, cap.level) + 1}</strong>
+            {level >= cap.level && <span className="badge"><CirclePause size={12} /> XP paused</span>}
+          </div>
+          <ul>
+            {cap.requirements.map(goal => {
+              const { icon: Icon, label } = CAP_TARGETS[goal.type];
+              const target = goal.type === 'body' ? `Lv ${goal.level}` : goal.type === 'abyss'
+                ? `Layer ${goal.layer}` : WORLD_REALMS[goal.realm].name;
+              return (
+                <li key={goal.type} className={goal.met ? 'met' : ''}>
+                  {goal.met ? <Check size={14} aria-label="Completed" /> : <Icon size={14} />}
+                  {label} <b>{target}</b>
+                </li>
+              );
+            })}
+          </ul>
+        </> : <strong className="sf-goals-complete"><Check size={16} /> All level requirements met</strong>}
+      </div>
+    </section>
   );
 }
 
@@ -79,26 +113,6 @@ function Automation({ stats }: { stats: SoulStats }) {
         ) : stats.threshold ? `${stats.threshold}%` : 'Locked'}
       </div>
     </section>
-  );
-}
-
-function DemonMask({ boss, variant }: { boss: boolean; variant: number }) {
-  return (
-    <svg viewBox="-75 -65 150 130" className="sf-mask" aria-hidden="true" stroke="currentColor" fill="#150f25">
-      <circle r="55" fill="none" opacity=".32" />
-      <circle r="50" fill="none" strokeDasharray="1 5" />
-      {boss && <path d="M-36 -23 L-40 -53 -15 -35 0 -62 15 -35 40 -53 36 -23Z" />}
-      {[1, -1].map(side => (
-        <g key={side} transform={`scale(${side} 1)`}>
-          <path d={`M10 -20 Q${56 + variant * 4} -26 50 -53 Q64 -22 29 0 L12 5Z`} />
-          <path d="M0 -28 L15 -23 37 -14 30 11 23 14 18 34 0 47" />
-          <path d="M4 8 L30 -5 17 9 7 12Z" fill="currentColor" />
-          <path d="M6 25 L16 21 10 38Z M32 10 L53 2 31 24 27 44 22 25Z" />
-          <path d="M3 -17 L12 -9 27 -13 M4 18 L19 14 M0 41 L3 29" fill="none" />
-        </g>
-      ))}
-      <path d="M0 -24 L5 -12 0 0 -5 -12Z" fill="currentColor" />
-    </svg>
   );
 }
 
@@ -175,32 +189,36 @@ function Abyss({ stats, running }: PanelProps) {
           <span>{a.highestLayerCleared} cleared</span>
         </div>
         <div className="sf-target">
-          <DemonMask boss={layer % 11 === 0} variant={running ? a.enemyIndex : 0} />
-          <DamageNumbers strike={a.lastStrike} />
-          <DamageNumbers strike={a.lastSoulHit} />
+          {running ? <>
+            <HeartDemonPortrait portrait={enemy.portrait} boss={boss} />
+            <DamageNumbers strike={a.lastStrike} />
+            <DamageNumbers strike={a.lastSoulHit} />
+          </> : <AbyssGate />}
         </div>
         <h3 className="serif">{running ? enemy.name : `${farm ? 'Farm' : 'Push from'} Layer ${layer}`}</h3>
-        {running ? <>
-          <div className="sf-row">
-            <span>{boss ? 'Boss' : 'Heart Demon'} • {enemy.min}–{enemy.max} damage</span>
-            <strong>{a.hp} / {maxHp} HP</strong>
-          </div>
-          <Meter key={a.kills} label="Heart Demon health" value={a.hp} max={maxHp} color="#ef718e" />
-          <div className="sf-row sf-cast" role="status">
-            {casting ? <><strong>{skill.name} • {skill.damage} damage</strong><strong>Deflect! {seconds(a.castMs)}</strong></>
-              : a.stunMs ? `Stunned • ${seconds(a.stunMs)}` : <>Next hit • {seconds(enemy.interval - a.attackMs)} <span>{a.attacks}/3 to charge</span></>}
-          </div>
-          <Meter loop={!casting} label={casting ? 'Deflect window' : 'Enemy attack'} color={casting ? '#fcd34d' : '#ac87ed'}
-            value={casting ? a.castMs : a.attackMs} max={casting ? skill.ms * (1 + stats.window / 100) : enemy.interval} />
-          <small>{a.lastHit || 'Soul Lash attacks automatically.'} {a.debuffMs > 0 && `• Debuffed ${seconds(a.debuffMs)}`}</small>
-        </> : <>
-          <span>{farm ? 'Repeat this cleared layer, even after automatic recovery.' : 'Defeat ten Heart Demons and a boss. Forced recovery resets the push to your checkpoint.'}</span>
-          <small>{lock || (a.highestLayerCleared ? `Last clear: Layer ${a.highestLayerCleared}` : 'Clear a layer to unlock Farm mode.')}</small>
-        </>}
+        <div className="sf-encounter">
+          {running ? <>
+            <div className="sf-row">
+              <span>{boss ? 'Boss' : 'Heart Demon'} • {enemy.min}–{enemy.max} damage</span>
+              <strong>{a.hp} / {maxHp} HP</strong>
+            </div>
+            <SoulMeter key={a.kills} label="Heart Demon health" value={a.hp} max={maxHp} color="#ef718e" />
+            <div className="sf-row sf-cast" role="status">
+              {casting ? <><strong>{skill.name} • {skill.damage} damage</strong><strong>Deflect! {seconds(a.castMs)}</strong></>
+                : a.stunMs ? `Stunned • ${seconds(a.stunMs)}` : <>Next hit • {seconds(enemy.interval - a.attackMs)} <span>{a.attacks}/3 to charge</span></>}
+            </div>
+            <SoulMeter loop={!casting} label={casting ? 'Deflect window' : 'Enemy attack'} color={casting ? '#fcd34d' : '#ac87ed'}
+              value={casting ? a.castMs : a.attackMs} max={casting ? skill.ms * (1 + stats.window / 100) : enemy.interval} />
+            <small>{a.lastHit || 'Soul Lash attacks automatically.'} {a.debuffMs > 0 && `• Debuffed ${seconds(a.debuffMs)}`}</small>
+          </> : <>
+            <span>{farm ? 'Repeat this cleared layer, even after automatic recovery.' : 'Defeat ten Heart Demons and a boss. Forced recovery resets the push to your checkpoint.'}</span>
+            <small>{lock || (a.highestLayerCleared ? `Last clear: Layer ${a.highestLayerCleared}` : 'Clear a layer to unlock Farm mode.')}</small>
+          </>}
+        </div>
       </div>
       <div className="sf-skills">
         <div className="sf-lash"><Zap size={17} /> Soul Lash<small>{stats.lashMin}–{stats.lashMax} / {seconds(stats.lashMs)}</small>
-          <Meter loop label="Soul Lash" color="var(--jade)" max={stats.lashMs} value={running ? a.lashMs : 0} />
+          <SoulMeter loop label="Soul Lash" color="var(--jade)" max={stats.lashMs} value={running ? a.lashMs : 0} />
         </div>
         <button className={`btn ${casting ? 'btn-gold' : ''}`} disabled={!casting}
           onClick={() => onSoulCommand({ type: 'technique', skill: 'deflect' })}>
@@ -223,50 +241,69 @@ function Abyss({ stats, running }: PanelProps) {
   );
 }
 
+function CloneUpgrades({ cost }: { cost: number }) {
+  const { state, onSoulCommand } = useGame();
+  const cores = state.inventory.demon_core ?? 0;
+  const rank = state.soulForging.upgradeLevel;
+  const maxed = rank >= 10;
+  const current = cloneUpgradeBonuses(rank);
+  const next = cloneUpgradeBonuses(maxed ? rank : rank + 1);
+  return (
+    <section className="sf-upgrades" aria-label="Clone upgrades">
+      <div className="sf-row">
+        <strong><ChevronsUp size={18} /> Clone Upgrades</strong>
+        <span className="sf-core-balance">
+          <ItemGlyph icon={ITEMS.demon_core.icon} size={16} color="var(--gold)" />
+          {formatNumber(cores)} Demon {cores === 1 ? 'Core' : 'Cores'}
+        </span>
+      </div>
+      <div className="sf-upgrade-rank">
+        Lv {rank} / 10
+        <div aria-hidden="true">
+          {Array.from({ length: 10 }, (_, i) => <span key={i} className={i < rank ? 'filled' : undefined} />)}
+        </div>
+      </div>
+      <div className="sf-row sf-upgrade-bonuses">
+        <span>Success <b>{current.success ? `+${current.success}%` : '0%'}</b>{next.success > current.success && <em> → +{next.success}%</em>}</span>
+        <span>Failure damage <b>{current.failureDR ? `−${current.failureDR}%` : '0%'}</b>{next.failureDR > current.failureDR && <em> → −{next.failureDR}%</em>}</span>
+      </div>
+      <button type="button" className="btn btn-gold" disabled={maxed || cores < cost}
+        onClick={() => onSoulCommand({ type: 'upgrade' })}>
+        {maxed ? 'All clones fully upgraded' : `Upgrade All Clones • ${cost} cores`}
+      </button>
+    </section>
+  );
+}
+
 function Projection({ stats, running }: PanelProps) {
   const { state, onSoulCommand, onStopAction } = useGame();
   const sf = state.soulForging;
   const count = cloneCount(stats.level);
   const [realm, setRealm] = useState(() => PROJECTION_REALMS.find(m => m.id === sf.clones[0].mission)?.realm ?? 'mortal');
-  const cores = state.inventory.demon_core ?? 0;
   return (
     <>
       <div className="sf-row">
-        <strong>Soul Clones • {count} / 3</strong>
+        <ActivityTitle path="projection" running={running} />
         <button className={`btn btn-sm ${running ? '' : 'btn-jade'}`} disabled={sf.injured || !sf.clones.slice(0, count).some(c => c.mission)}
           onClick={running ? onStopAction : () => onSoulCommand({ type: 'start', path: 'projection' })}>
-          {running ? 'Recall Clones' : 'Dispatch Clones'}
+          {running ? 'Recall All' : 'Dispatch All'}
         </button>
       </div>
-      {sf.clones.slice(0, count).map((clone, i) => {
-        const mission = PROJECTION_REALMS.find(m => m.id === clone.mission);
-        const preview = mission && missionPreview(state, mission, stats);
-        return (
-          <div key={i} className="sf-well sf-stack">
-            <label className="sf-row">Clone {i + 1}
-              <select value={clone.mission ?? ''} onChange={e => onSoulCommand({ type: 'assign', clone: i, mission: e.target.value || null })}>
-                <option value="">Unassigned</option>
-                {PROJECTION_REALMS.map(m => (
-                  <option key={m.id} value={m.id} disabled={!!missionRequirement(state, m)}>{m.name} • Lv {m.level}</option>
-                ))}
-              </select>
-            </label>
-            {preview && <>
-              <div className="sf-row">
-                <span>{preview.chance}% success • +{preview.failure} on failure</span>
-                <span>{clone.reformMs ? `Re-forming • ${seconds(clone.reformMs)}` : `${running ? '' : 'Ready • '}${seconds(Math.max(0, preview.duration - clone.elapsedMs))}`}</span>
-              </div>
-              <Meter loop label={`Clone ${i + 1}`} value={clone.reformMs ? preview.reform - clone.reformMs : clone.elapsedMs}
-                max={clone.reformMs ? preview.reform : preview.duration} color={clone.reformMs ? '#fb7185' : 'var(--jade)'} />
-              {clone.reformMs > 0 && clone.result && <small>{clone.result}</small>}
-            </>}
-          </div>
-        );
-      })}
+      <CloneUpgrades cost={stats.upgradeCost} />
+      {sf.clones.slice(0, count).map((clone, i) => (
+        <label key={i} className="sf-clone">Clone {i + 1}
+          <select value={clone.mission ?? ''} onChange={e => onSoulCommand({ type: 'assign', clone: i, mission: e.target.value || null })}>
+            <option value="">Unassigned</option>
+            {PROJECTION_REALMS.map(m => (
+              <option key={m.id} value={m.id} disabled={!!missionRequirement(state, m)}>{m.name} • Lv {m.level}</option>
+            ))}
+          </select>
+        </label>
+      ))}
       {count < sf.clones.length && (
         <div className="sf-locked-clones">
           {sf.clones.slice(count).map((_, i) => (
-            <div key={count + i} className="sf-well sf-locked-clone">
+            <div key={count + i} className="sf-locked-clone">
               <Lock size={15} aria-hidden="true" />
               <div>
                 <strong>Clone {count + i + 1}</strong>
@@ -276,35 +313,13 @@ function Projection({ stats, running }: PanelProps) {
           ))}
         </div>
       )}
-      <div className="sf-row">
-        <strong>Demon Cores: {cores} • Upgrades {sf.upgradeLevel}/10</strong>
-        {sf.upgradeLevel < 10 && <button className="btn btn-xs btn-gold" disabled={cores < stats.upgradeCost} onClick={() => onSoulCommand({ type: 'upgrade' })}>
-          {sf.upgradeLevel % 2 ? '−4% failure damage' : '+2% success'} • {stats.upgradeCost} cores
-        </button>}
-      </div>
       <div className="sf-tabs">
         {SOUL_REALMS.map(r => <button className="btn btn-sm" key={r} aria-pressed={realm === r}
           onClick={() => setRealm(r)}>{WORLD_REALMS[r].name.split(' ')[0]}</button>)}
       </div>
-      {PROJECTION_REALMS.filter(m => m.realm === realm).map(m => {
-        const requirement = missionRequirement(state, m);
-        const preview = missionPreview(state, m, stats);
-        return (
-          <div key={m.id} className={`sf-realm${preview.count ? ' assigned' : ''}`}>
-            <div className="sf-row"><strong>Lv {m.level} • {m.name}</strong>
-              {m.key && <span className="badge gold">Secret</span>}
-            </div>
-            <span>{preview.chance}% • {seconds(preview.duration)} • {formatNumber(Math.round(m.xp * stats.xp))} XP • +{preview.failure} damage{m.backlash && ` (incl. ${m.backlash} backlash)`}</span>
-            <small>{m.drops.map(id => ITEMS[id].name).join(' • ')}</small>
-            {requirement ? <small className="sf-warn">Requires {requirement}</small> :
-              <div className="sf-tags">{sf.clones.slice(0, count).map((c, i) =>
-                <button key={i} className="btn btn-xs" aria-pressed={c.mission === m.id}
-                  onClick={() => onSoulCommand({ type: 'assign', clone: i, mission: c.mission === m.id ? null : m.id })}>
-                  {c.mission === m.id ? 'Remove' : 'Assign'} #{i + 1}
-                </button>)}</div>}
-          </div>
-        );
-      })}
+      {PROJECTION_REALMS.filter(m => m.realm === realm).map(m => (
+        <ProjectionRealmCard key={m.id} mission={m} stats={stats} running={running} />
+      ))}
     </>
   );
 }
@@ -316,8 +331,6 @@ export function SoulForgingView() {
   const { book, level } = stats;
   const progress = getLevelProgress(state.skills.soulCultivation.xp);
   const bonuses = getSoulForgingGlobalBonuses(state);
-  const cap = getSoulCap(state);
-  const capped = !progress.isMax && level >= cap.level;
   const action = state.activeAction.type === 'soulCultivation' ? state.activeAction : null;
   const active = action?.subPath;
   const meditating = active === 'meditation';
@@ -331,19 +344,12 @@ export function SoulForgingView() {
             <span className="badge">+{bonuses.critChance}% Crit</span>
             <span className="badge">+{bonuses.mentalResistance} Mental Resistance</span>
           </PathStageHeader>
-          <PathProgressBar label={`Soul Forging XP • Lv ${level} / 99`} color={DAO_PATHS.soul.color} pct={progress.pct}
-            value={progress.isMax ? 'Eternal Apex Reached' : capped ? 'XP paused'
-              : `${formatNumber(progress.xpIntoLevel)} / ${formatNumber(progress.xpNeededForNext)} (${Math.floor(progress.pct)}%)`} />
-          <div className="sf-row">
-            <span>Body Refining Lv {cap.bodyLevel}</span>
-            <span>Soul limit (+25%) • Lv {cap.bodyCap}</span>
-          </div>
-          {cap.requirement && <small className={capped ? 'sf-warn' : ''}>Beyond Lv {Math.max(level, cap.level)}: {cap.requirement}.</small>}
+          <SoulLimit level={level} />
           <PathProgressBar label={sf.injured ? 'Soul Injury • −30% recovery' : 'Soul Damage'}
             value={`${Math.ceil(sf.damage)} / 100`} pct={sf.damage} color={sf.injured ? '#fb7185' : '#f472b6'} />
         </section>
         <ManualPicker skill="soulCultivation" manual={ITEMS[book.id]} />
-        <section className="panel sf-stack">
+        <section className="panel sf-stack sf-meditation">
           <div className="sf-row">
             <ActivityTitle path="meditation" running={meditating} />
             {sf.damage > 0 && !(meditating && sf.injured) && (
@@ -362,7 +368,7 @@ export function SoulForgingView() {
           {action?.resume && <small>Resuming {SOUL_SUBPATH_META[action.resume].name} at zero Soul Damage.</small>}
         </section>
       </div>
-      <div className="sf-stack">
+      <div className="sf-stack sf-abyss">
         <section className="panel sf-stack sf-workbench">
           <ActivityTitle path="innerAbyss" running={active === 'innerAbyss'} />
           <Abyss stats={stats} running={active === 'innerAbyss'} />
@@ -371,7 +377,6 @@ export function SoulForgingView() {
         <Automation stats={stats} />
       </div>
       <section className="panel sf-stack sf-workbench sf-projection">
-        <ActivityTitle path="projection" running={active === 'projection'} />
         <Projection stats={stats} running={active === 'projection'} />
       </section>
       <section className="panel sf-stack sf-roadmap">

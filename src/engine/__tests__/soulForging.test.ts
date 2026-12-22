@@ -9,7 +9,7 @@ import { adminGrantSoulKit, adminItemUnlocked, adminSetSkillLevel, adminSpawnIte
 import { getMaxInventorySlots, getSkillLevel } from '../modifiers';
 import { simulateOfflineProgress } from '../offline';
 import { migrateSaveState } from '../save';
-import { abyssEncounter, adminSetSoulDamage, getSoulCap, getSoulStats, missionPreview, missionRequirement, soulCommand } from '../soulForging';
+import { abyssEncounter, adminSetSoulDamage, getSoulCap, getSoulStats, missionPreview, missionRequirement, soulCommand, tickSoulForging } from '../soulForging';
 import {
   buyShopUpgrade, consumeCultivationPill, createInitialState, equipSkillItem, startCombatWithMonster, startPathTraining, startRecipe,
   stopActiveAction,
@@ -169,7 +169,7 @@ describe('Soul Damage and Meditation', () => {
     saved.soulForging.damage = 73;
     const { duration, reform } = missionPreview(saved, PROJECTION_REALMS[0]);
     const first = tick(start(saved, 'projection'), duration, .999);
-    expect(first.soulForging.damage).toBe(79);
+    expect(first.soulForging.damage).toBe(81);
     expect(first.activeAction).toMatchObject({ subPath: 'projection' });
     expect(tick(first, reform + duration, .999).activeAction).toMatchObject({ subPath: 'meditation' });
 
@@ -302,6 +302,94 @@ describe('Inner Abyss', () => {
 });
 
 describe('Soul Projection and progression', () => {
+  it('rolls each failed clone independently across the displayed damage range', () => {
+    const s = leveled(40);
+    s.soulForging.clones[0].mission = s.soulForging.clones[1].mission = 'river';
+    const { duration, failureMin, failureMax } = missionPreview(s, PROJECTION_REALMS[1]);
+    expect([failureMin, failureMax]).toEqual([6, 10]);
+    const rolls = [.999, 0, .999, .999];
+    const failed = tickSoulForging(start(s, 'projection'), duration, [], () => rolls.shift()!);
+    expect(failed.soulForging.clones[0].result).toBe(`Failed • +${failureMin} damage`);
+    expect(failed.soulForging.clones[1].result).toBe(`Failed • +${failureMax} damage`);
+    expect(failed.soulForging.damage).toBe(failureMin + failureMax);
+  });
+
+  it('starts only the selected clone and keeps other clones running through switches, recalls and reloads', () => {
+    const s = leveled(75);
+    const dispatch = (state: GameState, clone: number, mission: string) =>
+      soulCommand(state, { type: 'dispatch', clone, mission }).state;
+    const solo = tick(dispatch(s, 1, 'woods'), 5000);
+    expect(solo.soulForging.clones.map(c => c.elapsedMs)).toEqual([0, 5000, 0]);
+    expect(missionPreview(solo, PROJECTION_REALMS[0]).chance).toBe(91);
+    const saved = migrateSaveState(JSON.parse(JSON.stringify(solo)))!;
+    const dual = tick(dispatch(saved, 2, 'woods'), 1000);
+    expect(missionPreview(dual, PROJECTION_REALMS[0]).chance).toBe(97);
+    expect(dual.soulForging.clones.map(c => c.elapsedMs)).toEqual([0, 6000, 1000]);
+    const split = tick(dispatch(dual, 2, 'river'), 1000);
+    expect(split.soulForging.clones.map(c => c.elapsedMs)).toEqual([0, 7000, 1000]);
+    const recalled = soulCommand(split, { type: 'assign', clone: 2, mission: null }).state;
+    expect(tick(dispatch(recalled, 2, 'river'), 500).soulForging.clones.map(c => c.elapsedMs)).toEqual([0, 7500, 500]);
+    expect(tick(recalled, 8000).inventory.spirit_dust).toBe(1);
+    expect(soulCommand(recalled, { type: 'assign', clone: 1, mission: null }).state.activeAction.type).toBe('idle');
+    expect(soulCommand(s, { type: 'dispatch', clone: 0, mission: 'origin' }).state).toBe(s);
+  });
+
+  it.each(['Recall All', 'entering the Inner Abyss'])('%s discards partial attempts but keeps assignments and cooldowns', action => {
+    const s = leveled(75);
+    s.soulForging.clones[1].mission = 'river';
+    s.soulForging.clones[2].mission = 'court';
+    const { duration, reform } = missionPreview(s, PROJECTION_REALMS[0]);
+    const running = tick(start(s, 'projection'), duration + 1000, .999);
+    const recalled = action === 'Recall All' ? stopActiveAction(running) : start(running, 'innerAbyss');
+    expect(recalled.activeAction).toMatchObject(action === 'Recall All' ? { type: 'idle' } : { subPath: 'innerAbyss' });
+    expect(recalled.soulForging.clones.every(c => !c.dispatched && !c.elapsedMs && !c.result)).toBe(true);
+    expect(running.soulForging.clones[1].elapsedMs).toBe(duration + 1000);
+    const restarted = start(migrateSaveState(recalled)!, 'projection');
+    const wait = duration + reform - 1000;
+    const beforeFirstReward = tick(restarted, wait - 1);
+    expect(beforeFirstReward.soulForging.successes).toBe(0);
+    expect(beforeFirstReward.soulForging.clones.map(c => c.elapsedMs)).toEqual([duration - 1, wait - 1, wait - 1]);
+    expect(tick(beforeFirstReward, 1).inventory.spirit_dust).toBe(1);
+  });
+
+  it('keeps projection running when the selected Abyss checkpoint is locked', () => {
+    const s = createInitialState();
+    s.soulForging.innerAbyss.startingCheckpoint = 12;
+    const running = tick(start(s, 'projection'), 1000);
+    const blocked = soulCommand(running, { type: 'start', path: 'innerAbyss' });
+    expect(blocked.error).toBeTruthy();
+    expect(blocked.state).toBe(running);
+    expect(blocked.state.soulForging.clones[0]).toMatchObject({ dispatched: true, elapsedMs: 1000 });
+  });
+
+  it('preserves solo dispatch through automatic meditation and resumes old saves with all assignments', () => {
+    const s = leveled(51);
+    s.shopPurchases.soul_resume_mortal = 1;
+    s.soulForging.clones[0].mission = 'cloud';
+    const solo = soulCommand(s, { type: 'dispatch', clone: 1, mission: 'woods' }).state;
+    const healing = adminSetSoulDamage(solo, 100);
+    expect(healing.activeAction).toMatchObject({ subPath: 'meditation', resume: 'projection' });
+    const recoveryMs = Math.ceil(100000 / getSoulStats(healing).recovery);
+    const resumed = tick(migrateSaveState(healing)!, recoveryMs + 15000);
+    expect(resumed.soulForging.clones[0].elapsedMs).toBe(0);
+    expect(resumed.inventory.spirit_dust).toBe(1);
+    const legacy = JSON.parse(JSON.stringify(solo, (key, value) => key === 'dispatched' ? undefined : value));
+    const old = tick(migrateSaveState(legacy)!, 35000, .5);
+    expect(old.inventory).toMatchObject({ spirit_dust: 2, star_silk: 1 });
+  });
+
+  it('awards guaranteed loot and rolls each bonus independently on success', () => {
+    const s = leveled(51);
+    s.soulForging.clones[0].mission = 'cloud';
+    const rolls = [0, .2, .039, 0, .199, .04];
+    const first = tickSoulForging(start(s, 'projection'), 35000, [], () => rolls.shift()!);
+    expect(first.inventory).toMatchObject({ star_silk: 1, immortal_paper: 1 });
+    expect(first.soulForging.scriptures).toContain('mind_tether');
+    expect(first.inventory.mat_soul_lotus_petal).toBeUndefined();
+    const second = tickSoulForging(first, 35000, [], () => rolls.shift()!);
+    expect(second.inventory).toMatchObject({ star_silk: 2, immortal_paper: 2, mat_soul_lotus_petal: 1 });
+  });
+
   it('advances through every Soul realm automatically at the displayed level', () => {
     for (const stage of SOUL_STAGES.slice(1)) {
       const level = soulLevelForStage(stage.index);
@@ -318,19 +406,25 @@ describe('Soul Projection and progression', () => {
     }
   });
 
-  it('rounds the 25% Body Refining allowance down and caps both active and offline XP without stopping loot', () => {
-    const s = adminSetSkillLevel(leveled(5), 'bodyCultivation', 5);
-    s.skills.soulCultivation.xp = xpForLevel(6) - 1;
-    expect(getSoulCap(s).level).toBe(6);
+  it('allows ten extra Soul levels at the start and rounds down the Body Refining multiplier', () => {
+    expect(getSoulCap(createInitialState()).level).toBe(11);
+    expect(getSoulCap(adminSetSkillLevel(createInitialState(), 'bodyCultivation', 8)).level).toBe(18);
+    expect(getSoulCap(adminSetSkillLevel(createInitialState(), 'bodyCultivation', 9)).level).toBe(20);
+  });
+
+  it('caps both active and offline XP without stopping loot', () => {
+    const s = adminSetSkillLevel(leveled(14), 'bodyCultivation', 5);
+    s.skills.soulCultivation.xp = xpForLevel(15) - 1;
+    expect(getSoulCap(s).level).toBe(15);
     const fight = tick(start(s, 'innerAbyss'), 10000);
-    expect(fight.skills.soulCultivation.xp).toBe(xpForLevel(6));
+    expect(fight.skills.soulCultivation.xp).toBe(xpForLevel(15));
     expect(fight.inventory.demon_core).toBeGreaterThan(0);
     const offline = simulateOfflineProgress(start(fight, 'projection'), 30, () => .5).state;
-    expect(offline.skills.soulCultivation.xp).toBe(xpForLevel(6));
+    expect(offline.skills.soulCultivation.xp).toBe(xpForLevel(15));
     expect(offline.inventory.spirit_dust).toBe(2);
-    expect(getSoulCap(offline).requirement).toContain('Body Refining Lv 6');
+    expect(getSoulCap(offline).requirements).toEqual([{ type: 'body', level: 6, met: false }]);
     const raised = adminSetSkillLevel(offline, 'bodyCultivation', 6);
-    expect(tick(raised, 15000).skills.soulCultivation.xp).toBeGreaterThan(xpForLevel(6));
+    expect(tick(raised, 15000).skills.soulCultivation.xp).toBeGreaterThan(xpForLevel(15));
   });
 
   it('preserves over-cap saves and applies the same limits to Spirit-Mirror Soul Pills', () => {
@@ -340,13 +434,13 @@ describe('Soul Projection and progression', () => {
     const paused = tick(start(saved, 'projection'), 15000);
     expect(paused.skills.soulCultivation.xp).toBe(xpForLevel(23));
     expect(paused.paths.soul.stageIndex).toBe(s.paths.soul.stageIndex);
-    expect(getSoulCap(paused).requirement).toContain('Body Refining Lv 20');
+    expect(getSoulCap(paused).requirements).toEqual([{ type: 'body', level: 13, met: false }]);
     expect(consumeCultivationPill(paused, 'pill_soul_clarity').consumed).toBe(0);
-    const raised = adminSetSkillLevel(paused, 'bodyCultivation', 20);
+    const raised = adminSetSkillLevel(paused, 'bodyCultivation', 13);
     const result = consumeCultivationPill(raised, 'pill_soul_clarity', 10);
-    expect(result.state.skills.soulCultivation.xp).toBe(xpForLevel(25));
-    expect(result.state.paths.soul.stageIndex).toBe(soulStageIndex(25));
-    expect(result.consumed).toBe(Math.ceil((xpForLevel(25) - xpForLevel(23)) / 280));
+    expect(result.state.skills.soulCultivation.xp).toBe(xpForLevel(24));
+    expect(result.state.paths.soul.stageIndex).toBe(soulStageIndex(24));
+    expect(result.consumed).toBe(Math.ceil((xpForLevel(24) - xpForLevel(23)) / 280));
   });
 
   it('unlocks clones, stacks bonuses, splits assignments and preserves re-form cooldown on reassignment', () => {
@@ -366,20 +460,26 @@ describe('Soul Projection and progression', () => {
 
   it('requires both paths and world ascension to pass 50 and 80', () => {
     for (const [i, level] of [50, 80].entries()) {
-      const bodyLevel = i ? 64 : 40;
+      const bodyLevel = i ? 63 : 36;
       const s = adminSetSkillLevel(leveled(level), 'bodyCultivation', bodyLevel + 1);
       s.worldRealm = SOUL_REALMS[i + 1];
       s.soulForging.clones[0].mission = i ? 'cloud' : 'woods';
-      expect(getSoulCap(s).requirement).toContain('projection');
+      const goals = getSoulCap(s).requirements;
+      expect(goals).toEqual([
+        { type: 'body', level: bodyLevel + 1, met: true },
+        { type: 'abyss', layer: 11 * (i + 1), met: false },
+        { type: 'projection', realm: SOUL_REALMS[i], met: false },
+        { type: 'ascension', realm: SOUL_REALMS[i + 1], met: true },
+      ]);
       const done = tick(start(s, 'projection'), 35000);
       expect(done.skills.soulCultivation.xp).toBe(xpForLevel(level));
-      expect(getSoulCap(done).requirement).toContain('Abyss');
+      expect(getSoulCap(done).requirements).toEqual(goals.map(goal => goal.type === 'projection' ? { ...goal, met: true } : goal));
       done.soulForging.innerAbyss.highestLayerCleared = 11 * (i + 1);
       done.worldRealm = SOUL_REALMS[i];
-      expect(getSoulCap(done).requirement).toContain('ascend');
+      expect(getSoulCap(done).requirements.filter(goal => !goal.met)).toEqual([{ type: 'ascension', realm: SOUL_REALMS[i + 1], met: false }]);
       done.worldRealm = SOUL_REALMS[i + 1];
       const limited = adminSetSkillLevel(done, 'bodyCultivation', bodyLevel);
-      expect(getSoulCap(limited).requirement).toContain(`Body Refining Lv ${bodyLevel + 1}`);
+      expect(getSoulCap(limited).requirements.filter(goal => !goal.met)).toEqual([{ type: 'body', level: bodyLevel + 1, met: false }]);
       expect(tick(limited, 35000).skills.soulCultivation.xp).toBe(xpForLevel(level));
       const next = tick(done, 35000);
       expect(next.skills.soulCultivation.xp).toBeGreaterThan(xpForLevel(level));
@@ -400,7 +500,7 @@ describe('Soul Projection and progression', () => {
     s.soulForging.scriptures.push('mind_origin');
     const origin = soulCommand(s, { type: 'scripture', id: 'mind_origin' }).state;
     expect(getSoulStats(origin)).toMatchObject({ success: 30, allDR: 20 });
-    expect(missionPreview(origin, PROJECTION_REALMS[11]).failure).toBe(22);
+    expect(missionPreview(origin, PROJECTION_REALMS[11])).toMatchObject({ failureMin: 16, failureMax: 28 });
   });
 
   it('applies flat protection to backlash and reaches the final stage without banking excess XP', () => {
@@ -411,7 +511,8 @@ describe('Soul Projection and progression', () => {
     s.soulForging.clones[0].mission = 'origin';
     const preview = missionPreview(s, PROJECTION_REALMS[11]);
     const failed = tick(start(s, 'projection'), preview.duration, .999);
-    expect(failed.soulForging.damage).toBe(16);
+    expect(preview).toMatchObject({ failureMin: 12, failureMax: 20 });
+    expect(failed.soulForging.damage).toBe(preview.failureMax);
     const done = tick(failed, preview.reform + preview.duration, .25);
     expect(done.skills.soulCultivation.xp).toBe(xpForLevel(99));
     expect(done.paths.soul.stageIndex).toBe(72);

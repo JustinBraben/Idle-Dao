@@ -376,16 +376,20 @@ export const MeditatingSilhouetteStage: React.FC<{
           {/* The locks pivot behind the temples, independently of the floating body. */}
           <g fill={`url(#${id}-hair)`} strokeOpacity="0.68">
             <path d="M237 72 Q237 104 223 131 L299 131 Q285 104 285 72 Z" stroke="none" />
-            <g className="m2-qi-hair left">
-              <path d="M244 63 C195 137 161 88 113 119 L100 140 C147 95 196 142 244 72 Z" />
-              <path d="M244 69 C208 139 157 108 127 171 C159 133 196 158 240 112 Z" />
-              <path d="M239 93 C223 139 157 138 171 191 Q178 159 212 152 L239 114" />
-            </g>
-            <g className="m2-qi-hair right">
-              <path d="M279 61 C315 131 359 92 389 132 C358 101 315 133 279 74 Z" />
-              <path d="M280 73 C312 141 367 107 391 174 C362 133 325 159 282 112 Z" />
-              <path d="M283 93 C299 139 369 138 355 193 Q344 163 310 151 L283 114" />
-            </g>
+            {['left', 'right'].map(side => (
+              <g key={side} transform={side === 'right' ? 'translate(522 0) scale(-1 1)' : undefined}>
+                <g className={`m2-qi-hair ${side}`}>
+                  <path d="M241 76 C231 132 177 134 183 192 Q183 168 217 153 L243 108Z" />
+                  <g className="m2-qi-hair-layer">
+                    <path d="M239 76 C229 139 147 127 175 202 C168 155 221 161 242 106Z" />
+                    <path d="M174 197 C170 156 204 149 220 127" fill="none" strokeWidth=".65" />
+                  </g>
+                  <path d="M238 68 C228 120 175 116 158 150 Q146 169 157 186 C150 161 171 147 189 142 C211 136 235 97 239 76Z" />
+                  <path d="M156 180 C153 126 221 134 237 78 M212 132 Q232 107 239 84 M216 132 Q234 104 239 91"
+                    fill="none" strokeWidth=".65" />
+                </g>
+              </g>
+            ))}
           </g>
 
           {/* Robe, overlapping lapels and folded legs */}
@@ -403,13 +407,21 @@ export const MeditatingSilhouetteStage: React.FC<{
 
           {/* A pin through the topknot, a dark face and two long sidelocks */}
           <path d="M230 44 L233 42.5 Q235 39 238.5 42.5 H251 V45.5 H238.5 Q235 49 233 45.5 Z M271 43 L292 44 L271 45.5 Z" fill="#08131e" />
+          <circle cx="235.5" cy="44" r="1.25" strokeWidth=".65" />
           <path d="M251 42 C242 24 280 24 271 42 V49 H251 Z" fill={`url(#${id}-hair)`} />
-          <path d="M251 42 Q261 35 271 42 V49 H251 Z" fill="#08131e" />
-          <path d="M237 80 C233 35 289 35 285 80 L278 103 L269 95 H253 L244 103 Z" />
-          <path d="M261 67 C245 57 245 67 243 78 Q237 75 240 86 L244 91 Q247 104 258 110 Q261 112 264 110 Q275 104 278 91 L282 86 Q285 75 279 78 C277 67 277 57 261 67 Z" fill="#050b14" />
+          <path d="M254 30 Q251 36 256 40 M258 29 Q255 34 258 39 M264 29 Q267 34 264 39 M268 30 Q271 36 266 40"
+            fill="none" strokeWidth=".65" strokeOpacity=".55" />
+          <path d="M251 42 Q261 35 271 42 V50 H251 Z" fill="#08131e" />
+          <path d="M251 47 Q258 40 270 42 M252 42 Q264 40 271 47" fill="none" strokeWidth=".7" />
+          <path d="M237 72 C239 38 283 38 285 72 L282 116 Q273 108 273 94 H249 Q249 108 240 116 Z" fill={`url(#${id}-hair)`} />
+          <path d="M261 67 C246 58 245 65 243 78 Q242 85 244 91 Q247 104 258 110 Q261 112 264 110 Q275 104 278 91 Q280 85 279 78 C277 65 276 58 261 67 Z" fill="#050b14" />
           {['left', 'right'].map((side) => (
             <g key={side} transform={side === 'right' ? 'translate(522 0) scale(-1 1)' : undefined}>
-              <path d="M238 75 C246 111 214 132 239 190 Q228 152 239 119 Q246 98 238 75 Z" fill="#07111f" strokeOpacity="0.78" />
+              <g fill="none" strokeWidth=".65" strokeOpacity=".5">
+                <path d="M258 47 Q252 55 259 66 M254 48 Q248 57 256 64 M246 52 Q243 59 248 63 M241 58 Q240 64 244.5 67 M239 62 Q238 68 244 71 M238 67 Q238 72 243 74" />
+              </g>
+              <path d="M237 72 C247 103 212 141 239 190 C222 143 248 121 243 78" fill="#07111f" strokeOpacity=".78" />
+              <path d="M238 76 C246 111 218 142 237 184" fill="none" strokeWidth=".65" strokeOpacity=".55" />
               {/* The forearm passes between the back of the cuff and the draped sleeve. */}
               <path d="M157 216 Q165 240 209 256 L190 215 Z" fill="#040913" />
               <g fill="#0a1320" strokeWidth="1.05">

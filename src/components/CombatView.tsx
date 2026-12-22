@@ -804,7 +804,7 @@ export const CombatView: React.FC = () => {
 
         {/* COLUMN 2: PLAYER STATS / SPELLS / AURAS / SKILLS + SLAUGHTER TASK */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10, zIndex: 2 }}>
-          <section className="m2-stage-panel">
+          <section className="m2-stage-panel m2-player-panel">
             <div className="m2-icon-tabs">
               <button
                 type="button"
@@ -1109,7 +1109,7 @@ export const CombatView: React.FC = () => {
 
             {/* TAB C: ALL 7 COMBAT SKILLS BREAKDOWN */}
             {playerTab === 'skills' && (
-              <div style={{ padding: 9, display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 340, overflowY: 'auto' }}>
+              <div style={{ padding: 9, display: 'flex', flexDirection: 'column', gap: 6 }}>
                 {SIDEBAR_COMBAT_SKILLS.map((sid) => {
                   const meta = SKILLS[sid];
                   const prog = getLevelProgress(state.skills[sid].xp);

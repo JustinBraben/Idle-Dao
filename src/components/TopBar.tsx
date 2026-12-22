@@ -382,7 +382,7 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenMobileMenu }) => {
       <div className="m2-topbar-center">
         {renderCenterBanner()}
 
-        {runningView && (
+        {runningView && runningView !== activeView && (
           <div
             className={`m2-running-chip ${runningCombat ? 'combat' : ''}`}
             onClick={() => setActiveView(runningView!)}

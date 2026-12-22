@@ -58,6 +58,7 @@ export interface HoveredDropState {
 interface ItemHoverTooltipProps {
   hovered: HoveredDropState | null;
   state: GameState;
+  inline?: boolean;
 }
 
 const COMBAT_SLOT_LABEL: Record<ItemEquipSlot, string> = {
@@ -233,7 +234,7 @@ const StatCell: React.FC<StatCellProps> = ({
   );
 };
 
-export const ItemHoverTooltip: React.FC<ItemHoverTooltipProps> = ({ hovered, state }) => {
+export const ItemHoverTooltip: React.FC<ItemHoverTooltipProps> = ({ hovered, state, inline }) => {
   const tooltipRef = useRef<HTMLDivElement | null>(null);
   const [coords, setCoords] = useState<{ left: number; top: number } | null>(null);
   const [shiftHeld, setShiftHeld] = useState(false);
@@ -744,7 +745,7 @@ export const ItemHoverTooltip: React.FC<ItemHoverTooltipProps> = ({ hovered, sta
     </div>
   );
 
-  if (typeof document === 'undefined') return content;
+  if (inline || typeof document === 'undefined') return content;
   return createPortal(content, document.body);
 };
 

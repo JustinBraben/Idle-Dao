@@ -762,28 +762,37 @@ export const SettingsView: React.FC = () => {
                     className="btn btn-xs btn-gold"
                     onClick={() =>
                       onRunAdmin(
+                        (s) => ({
+                          ...s,
+                          unlockedBodyManuals: Array.from(new Set([...s.unlockedBodyManuals, ...BODY_MANUAL_IDS])),
+                        }),
+                        'Unlocked All Body Manuals'
+                      )
+                    }
+                  >
+                    All Body Manuals
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-gold"
+                    data-tooltip="Body Refining Materials"
+                    data-tooltip-sub="Grants 25 batches of materials for each training method."
+                    onClick={() =>
+                      onRunAdmin(
                         (s) => {
                           const inv = { ...s.inventory };
-                          const unlocked = new Set(s.unlockedBodyManuals ?? []);
-                          for (const mid of BODY_MANUAL_IDS) {
-                            unlocked.add(mid);
-                          }
                           for (const method of BODY_TRAINING_METHODS) {
                             for (const ing of method.inputs) {
                               inv[ing.itemId] = (inv[ing.itemId] ?? 0) + ing.qty * 25;
                             }
                           }
-                          return {
-                            ...s,
-                            unlockedBodyManuals: Array.from(unlocked),
-                            inventory: inv,
-                          };
+                          return { ...s, inventory: inv };
                         },
-                        'Unlocked All Body Manuals & Granted Tempering Materials (25x Batches)'
+                        'Granted All Body Refining Materials (×25 Batches)'
                       )
                     }
                   >
-                    All Body Manuals + Mats
+                    All Materials
                   </button>
                   <button
                     type="button"

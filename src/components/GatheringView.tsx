@@ -16,7 +16,6 @@ import { useGame } from '../state/GameContext';
 import { GatheringSkillId, WorldRealmId } from '../types/game';
 import { ItemGlyph } from './Icons';
 import { HoveredDropState, ItemHoverTooltip } from './ItemHoverTooltip';
-import { SkillHeader } from './SkillHeader';
 
 interface GatheringViewProps {
   skill: GatheringSkillId;
@@ -45,8 +44,6 @@ export const GatheringView: React.FC<GatheringViewProps> = ({ skill }) => {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <SkillHeader skill={skill} />
-
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 600, color: 'var(--text-secondary)' }}>
           <Sparkles size={13} color={SKILLS[skill].accentColor} />

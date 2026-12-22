@@ -2,13 +2,13 @@ import { ITEMS } from '../data/items';
 import { isWorldRealmUnlocked, WORLD_REALMS } from '../data/realms';
 import {
   abyssTier, advanceSoulPath, blueprintTier, cappedSoulXp, getTotalSoulForgingLevel, HEART_DEMONS, PROJECTION_REALMS,
-  MentalAttack, ProjectionRealm, SCRIPTURES, SOUL_ESSENCES, SOUL_INJURY_MESSAGE, SOUL_KEYS, SOUL_REALMS, SOUL_THRESHOLDS,
+  MentalAttack, PROJECTION_BONUS_DROPS, ProjectionRealm, SCRIPTURES, SOUL_ESSENCES, SOUL_INJURY_MESSAGE, SOUL_KEYS, SOUL_REALMS, SOUL_THRESHOLDS,
 } from '../data/soulForging';
 import { SOUL_GEAR_BY_ID, SoulSlot } from '../data/soulGear';
 import type { AbyssStrike, GameEvent, GameState, InnerAbyssState, SoulCheckpoint, SoulSubPathId, SoulTechnique } from '../types/game';
 import { getActionModifiers, getMaxInventorySlots } from './modifiers';
 import { randomInt } from './random';
-import { addItemToInventory, removeItemFromInventory } from './state';
+import { addItemToInventory, removeItemFromInventory, stopActiveAction } from './state';
 import { awardSkillAndMasteryXp, consumeSkillConsumableCharge } from './skillRewards';
 export { getSoulCap } from '../data/soulForging';
 
@@ -18,6 +18,7 @@ export type SoulCommand =
   | { type: 'push'; checkpoint: SoulCheckpoint }
   | { type: 'farm'; layer: number }
   | { type: 'assign'; clone: number; mission: string | null }
+  | { type: 'dispatch'; clone: number; mission: string }
   | { type: 'technique'; skill: SoulTechnique }
   | { type: 'toggle'; setting: 'autoResume' | 'autoThreshold' }
   | { type: 'threshold'; value: number }
@@ -27,8 +28,13 @@ export function cloneCount(level: number) {
   return level >= 75 ? 3 : level >= 40 ? 2 : 1;
 }
 
+export function cloneUpgradeBonuses(rank: number) {
+  return { success: Math.ceil(rank / 2) * 2, failureDR: Math.floor(rank / 2) * 4 };
+}
+
 export function getSoulStats(state: GameState) {
   const sf = state.soulForging;
+  const upgrades = cloneUpgradeBonuses(sf.upgradeLevel);
   const level = getTotalSoulForgingLevel(state);
   const gear = (slot: SoulSlot) => {
     const id = state.skillEquipment.soulCultivation?.[slot];
@@ -56,10 +62,10 @@ export function getSoulStats(state: GameState) {
     recovery: 2 * (1 + book.recovery / 100) * (sf.injured ? 0.7 : 1) / speed,
     xp: mods.xpMultiplier, flatDR: (anchor?.flatDR ?? 0) + (book.flatDR ?? 0),
     allDR: (book.allDR ?? 0) + (mantle?.allDR ?? 0),
-    failureDR: (book.failureDR ?? 0) + (mantle?.failureDR ?? 0) + Math.floor(sf.upgradeLevel / 2) * 4,
+    failureDR: (book.failureDR ?? 0) + (mantle?.failureDR ?? 0) + upgrades.failureDR,
     evade: mantle?.evade ?? 0, window: mantle?.window ?? 0, lockMs: 30000 - (book.lockReduction ?? 0) * 1000,
     reflect: .6 * (1 + ((book.reflect ?? 0) + (mantle?.reflect ?? 0)) / 100),
-    success: (book.success ?? 0) + Math.ceil(sf.upgradeLevel / 2) * 2,
+    success: (book.success ?? 0) + upgrades.success,
     resumeTier, thresholds, threshold,
     upgradeCost: 5 * (sf.upgradeLevel + 1),
   };
@@ -75,13 +81,21 @@ export function missionRequirement(state: GameState, mission: ProjectionRealm) {
   return '';
 }
 
-export function missionPreview(state: GameState, mission: ProjectionRealm, stats = getSoulStats(state)) {
-  const count = state.soulForging.clones.slice(0, cloneCount(stats.level)).filter(c => c.mission === mission.id).length;
+export function missionPreview(state: GameState, mission: ProjectionRealm, stats = getSoulStats(state), dispatchClone?: number) {
+  const running = state.activeAction.type === 'soulCultivation' && state.activeAction.subPath === 'projection';
+  const count = state.soulForging.clones.slice(0, cloneCount(stats.level)).filter((clone, index) => {
+    if (index === dispatchClone) return true;
+    if (clone.mission !== mission.id) return false;
+    // An idle card starts one clone; Dispatch All previews the full assigned team.
+    return running ? clone.dispatched : dispatchClone === undefined;
+  }).length;
   const damage = (mission.damage + (mission.backlash ?? 0) - stats.flatDR) * (1 - stats.failureDR / 100);
+  const failure = Math.max(1, Math.round(damage * (1 - stats.allDR / 100)));
+  const spread = Math.round(failure * .25);
   return {
     count, chance: Math.min(98, mission.chance + stats.success + Math.max(0, count - 1) * 6),
     duration: Math.round(mission.seconds * 1000 * stats.speed),
-    failure: Math.max(1, Math.round(damage * (1 - stats.allDR / 100))),
+    failureMin: failure - spread, failureMax: failure + spread,
     reform: Math.round((5000 + Math.floor(mission.level / 10) * 550) * (1 - (stats.book.reform ?? 0) / 100)),
   };
 }
@@ -135,6 +149,7 @@ function start(state: GameState, path: SoulSubPathId, rng: () => number): string
 
 function activeMissions(state: GameState) {
   return state.soulForging.clones.slice(0, cloneCount(getTotalSoulForgingLevel(state))).flatMap(clone => {
+    if (!clone.dispatched) return [];
     const mission = PROJECTION_REALMS.find(m => m.id === clone.mission);
     return mission && !missionRequirement(state, mission) ? [{ clone, mission }] : [];
   });
@@ -246,17 +261,23 @@ function technique(state: GameState, skill: SoulTechnique, events: GameEvent[], 
 }
 
 export function soulCommand(input: GameState, command: SoulCommand, rng: () => number = Math.random) {
-  const state = draft(input);
+  const running = input.activeAction.type === 'soulCultivation' ? input.activeAction.subPath : null;
+  const recallClones = running === 'projection' && command.type === 'start' && command.path === 'innerAbyss';
+  const state = draft(recallClones ? stopActiveAction(input) : input);
   const sf = state.soulForging;
   const a = sf.innerAbyss;
   const events: GameEvent[] = [];
   const stats = getSoulStats(state);
-  const running = state.activeAction.type === 'soulCultivation' ? state.activeAction.subPath : null;
   let error: string | undefined;
   switch (command.type) {
     case 'start':
       if (command.path === running) error = 'Already active.';
-      else error = start(state, command.path, rng);
+      else {
+        if (command.path === 'projection') {
+          for (const clone of sf.clones) clone.dispatched = !!clone.mission;
+        }
+        error = start(state, command.path, rng);
+      }
       break;
     case 'technique':
       error = technique(state, command.skill, events, rng);
@@ -284,17 +305,28 @@ export function soulCommand(input: GameState, command: SoulCommand, rng: () => n
       }
       break;
     }
+    case 'dispatch':
     case 'assign': {
       const clone = sf.clones[command.clone];
       const mission = PROJECTION_REALMS.find(m => m.id === command.mission);
       if (!clone || command.clone >= cloneCount(stats.level)) error = 'Clone not unlocked.';
       else if (command.mission !== null && !mission) error = 'Unknown projection realm.';
       else if (mission && missionRequirement(state, mission)) error = missionRequirement(state, mission);
-      else if (clone.mission !== command.mission) {
-        clone.mission = command.mission;
-        clone.elapsedMs = 0;
-        clone.result = '';
-        if (running === 'projection' && !activeMissions(state).length) state.activeAction = { type: 'idle' };
+      else {
+        if (clone.mission !== command.mission) {
+          clone.mission = command.mission;
+          clone.elapsedMs = 0;
+          clone.result = '';
+        }
+        if (running === 'projection') {
+          clone.dispatched = !!clone.mission;
+          if (!activeMissions(state).length) state.activeAction = { type: 'idle' };
+        } else if (command.type === 'dispatch') {
+          for (const other of sf.clones) other.dispatched = other === clone;
+          error = start(state, 'projection', rng);
+        } else if (!clone.mission) {
+          clone.dispatched = false;
+        }
       }
       break;
     }
@@ -399,7 +431,7 @@ function project(state: GameState, stats: SoulStats, events: GameEvent[], rng: (
   }
   const time = Math.min(remaining, ...active.map(m => m.clone.reformMs || Math.max(0, m.duration - m.clone.elapsedMs)));
   // Resolve simultaneous arrivals together: several failures can burst past a safe threshold.
-  for (const { clone, mission, duration, chance, reform, failure } of active) {
+  for (const { clone, mission, duration, chance, reform, failureMin, failureMax } of active) {
     if (clone.reformMs > 0) {
       clone.reformMs -= time;
       continue;
@@ -408,6 +440,7 @@ function project(state: GameState, stats: SoulStats, events: GameEvent[], rng: (
     if (clone.elapsedMs < duration) continue;
     clone.elapsedMs = 0;
     if (rng() * 100 >= chance) {
+      const failure = randomInt(failureMin, failureMax, rng);
       clone.reformMs = reform;
       clone.result = `Failed • +${failure} damage`;
       sf.damage += failure;
@@ -416,8 +449,9 @@ function project(state: GameState, stats: SoulStats, events: GameEvent[], rng: (
     sf.successes++;
     if (!sf.completedMissions.includes(mission.id)) sf.completedMissions = [...sf.completedMissions, mission.id];
     const loot = [...mission.drops];
-    if (rng() < .2) loot.push('mat_soul_lotus_petal');
-    if (mission.realm !== 'mortal' && rng() < .04) loot.push(mission.realm === 'immortal' ? 'mind_tether' : 'mind_avatar');
+    for (const { id, chance } of PROJECTION_BONUS_DROPS[mission.realm]) {
+      if (rng() < chance) loot.push(id);
+    }
     award(state, mission.xp * stats.xp, duration, loot, events);
     clone.result = sf.lastReward;
   }

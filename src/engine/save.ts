@@ -137,6 +137,8 @@ function restoreSoulForging(raw: unknown): GameState['soulForging'] {
     const old = saved.clones?.[i];
     if (!old) return;
     clone.mission = PROJECTION_REALMS.find(m => m.id === old.mission)?.id ?? null;
+    // Before individual dispatch, every assigned clone ran during projection.
+    clone.dispatched = !!clone.mission && old.dispatched !== false;
     clone.elapsedMs = clamp(old.elapsedMs, 65000);
     clone.reformMs = clamp(old.reformMs, 10000);
     clone.result = typeof old.result === 'string' ? old.result : '';

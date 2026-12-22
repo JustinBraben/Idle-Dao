@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ChevronRight,
   Lock,
@@ -7,8 +7,7 @@ import {
   X,
 } from 'lucide-react';
 import { ITEMS, RARITY_META } from '../data/items';
-import { isWorldRealmUnlocked, WORLD_REALMS } from '../data/realms';
-import { SOUL_GEAR_BY_ID, SOUL_SLOTS } from '../data/soulGear';
+import { SOUL_SLOTS } from '../data/soulGear';
 import {
   countEquippedSkillGear,
   EquipableSkillId,
@@ -17,11 +16,12 @@ import {
   SKILL_LOADOUT_SLOTS,
 } from '../data/skillGear';
 import { SKILLS } from '../data/skills';
-import { getSkillEquipmentStats, getSkillLevel } from '../engine/modifiers';
+import { getSkillEquipmentStats } from '../engine/modifiers';
 import { formatNumber } from '../engine/xp';
 import { useGame } from '../state/GameContext';
 import { SkillLoadoutSlot } from '../types/game';
 import { getScaledViewport, getUiScale } from '../utils/uiScale';
+import { EquipmentSlotPickerModal, SkillGearBonuses } from './EquipmentSlotPickerModal';
 import { EquipmentSlotIcon, ItemGlyph, SkillIcon } from './Icons';
 import { HoveredDropState, ItemHoverTooltip } from './ItemHoverTooltip';
 
@@ -43,8 +43,6 @@ export const SkillEquipmentPopup: React.FC<SkillEquipmentPopupProps> = ({ skill 
   const {
     state,
     openShop,
-    onEquipSkillItem,
-    onUnequipSkillGear,
     onUpdateSettings,
   } = useGame();
 
@@ -85,7 +83,18 @@ export const SkillEquipmentPopup: React.FC<SkillEquipmentPopupProps> = ({ skill 
     setHoveredEquip(null);
   }, [skill]);
 
-  // Keep the same anchor while the slot picker expands and while dragging the rail.
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (selectedSlot) setSelectedSlot(null);
+      else setOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, selectedSlot]);
+
+  // Keep the same anchor when equipping gear changes the bonus strip.
   useLayoutEffect(() => {
     if (open && popupRef.current) {
       popupOpeningHeight.current = popupRef.current.getBoundingClientRect().height / getUiScale();
@@ -174,26 +183,15 @@ export const SkillEquipmentPopup: React.FC<SkillEquipmentPopupProps> = ({ skill 
 
   const soulSlots: Partial<Record<SkillLoadoutSlot, string>> = skill === 'soulCultivation' ? SOUL_SLOTS : {};
   const slotLabel = (slot: SkillLoadoutSlot) => soulSlots[slot] ?? getSlotMeta(slot).label;
-  const selectedSlotMeta = selectedSlot ? getSlotMeta(selectedSlot) : null;
-
-  // Matching equipable items from Spatial Ring for the currently selected slot
-  const matchingItems = useMemo(() => {
-    if (!selectedSlotMeta) return [];
-    return Object.entries(state.inventory)
-      .filter(([id, qty]) => {
-        if (qty <= 0) return false;
-        const item = ITEMS[id];
-        if (!item || item.category !== 'skill_gear') return false;
-        if (item.skillGearSlot !== selectedSlotMeta.itemSlotType) return false;
-        if (item.skillGearSkill !== skill && item.skillGearSkill !== 'all') return false;
-        return true;
-      })
-      .map(([id, qty]) => ({ item: ITEMS[id], qty }));
-  }, [state.inventory, selectedSlotMeta, skill]);
+  const closeLoadout = () => {
+    setOpen(false);
+    setSelectedSlot(null);
+    setHoveredEquip(null);
+  };
 
   const handleSlotClick = (slot: SkillLoadoutSlot) => {
     if (slot === 'utility2' && utility2Locked) {
-      setOpen(false);
+      closeLoadout();
       openShop('general');
       return;
     }
@@ -215,6 +213,8 @@ export const SkillEquipmentPopup: React.FC<SkillEquipmentPopupProps> = ({ skill 
         key={slot}
         type="button"
         aria-label={item ? `${label}: ${item.name}` : label}
+        aria-expanded={isLocked ? undefined : isSelected}
+        aria-haspopup={isLocked ? undefined : 'dialog'}
         className={`m2-sk-slot ${isSelected ? 'selected' : ''} ${isLocked ? 'locked' : ''} ${item ? 'filled' : ''}`}
         style={
           !isLocked && rar
@@ -241,6 +241,7 @@ export const SkillEquipmentPopup: React.FC<SkillEquipmentPopupProps> = ({ skill 
             setHoveredEquip({
               itemId: item.id,
               anchorRect: e.currentTarget.getBoundingClientRect(),
+              skillTarget: { skill, slot },
             });
           }
         }}
@@ -271,20 +272,6 @@ export const SkillEquipmentPopup: React.FC<SkillEquipmentPopupProps> = ({ skill 
     );
   };
 
-  const activeBonusBadges: { label: string; color: string }[] = [];
-  if (summary.skillSpeedBonus > 0)
-    activeBonusBadges.push({ label: `-${summary.skillSpeedBonus}% Time`, color: '#38bdf8' });
-  if (summary.doubleYieldBonus > 0)
-    activeBonusBadges.push({ label: `+${summary.doubleYieldBonus}% Double`, color: '#34d399' });
-  if (summary.preservationBonus > 0)
-    activeBonusBadges.push({ label: `+${summary.preservationBonus}% Preserve`, color: '#f5c85c' });
-  if (summary.xpBonusPct > 0)
-    activeBonusBadges.push({ label: `+${summary.xpBonusPct}% XP`, color: '#c084fc' });
-  if (summary.meditationQiBonus > 0)
-    activeBonusBadges.push({ label: `+${summary.meditationQiBonus}% Essence`, color: '#2dd4bf' });
-  if (summary.breakthroughBonusPct > 0)
-    activeBonusBadges.push({ label: `+${summary.breakthroughBonusPct}% Breakthrough`, color: '#f59e0b' });
-
   const totalUnlockedSlots = utility2Locked ? 8 : 9;
 
   return (
@@ -307,7 +294,7 @@ export const SkillEquipmentPopup: React.FC<SkillEquipmentPopupProps> = ({ skill 
             <button
               type="button"
               className="m2-sk-popup-close"
-              onClick={() => setOpen(false)}
+              onClick={closeLoadout}
               data-tooltip="Hide Equipment Loadout"
               aria-label="Hide Equipment Loadout"
             >
@@ -352,140 +339,20 @@ export const SkillEquipmentPopup: React.FC<SkillEquipmentPopupProps> = ({ skill 
               {renderSlotButton('utility2')}
             </div>
 
-            {/* Active Skill Loadout Bonuses Strip */}
-            {activeBonusBadges.length > 0 && (
-              <div className="m2-sk-bonus-strip">
-                {activeBonusBadges.map((b) => (
-                  <span
-                    key={b.label}
-                    className="m2-sk-bonus-chip mono"
-                    style={{ color: b.color, borderColor: `${b.color}44` }}
-                  >
-                    {b.label}
-                  </span>
-                ))}
-              </div>
-            )}
-
-            {/* Inline Slot Picker when a slot is clicked */}
-            {selectedSlot && selectedSlotMeta && (
-              <div className="m2-sk-picker">
-                <div className="meta-row" style={{ marginBottom: 5 }}>
-                  <strong style={{ fontSize: 11.5, color: 'var(--gold)' }}>
-                    {slotLabel(selectedSlot)}
-                  </strong>
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-ghost"
-                    style={{ padding: '1px 4px' }}
-                    onClick={() => setSelectedSlot(null)}
-                  >
-                    <X size={11} />
-                  </button>
-                </div>
-
-                {/* Currently equipped in this slot */}
-                {loadout[selectedSlot] && ITEMS[loadout[selectedSlot]!] && (
-                  <div className="m2-sk-picker-cur">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                      <ItemGlyph
-                        icon={ITEMS[loadout[selectedSlot]!].icon}
-                        size={14}
-                        color={RARITY_META[ITEMS[loadout[selectedSlot]!].rarity].color}
-                      />
-                      <span
-                        style={{
-                          fontSize: 11,
-                          fontWeight: 600,
-                          color: RARITY_META[ITEMS[loadout[selectedSlot]!].rarity].color,
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {ITEMS[loadout[selectedSlot]!].name}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      className="btn btn-xs btn-crimson"
-                      style={{ padding: '2px 6px', fontSize: 10 }}
-                      onClick={() => onUnequipSkillGear(skill, selectedSlot)}
-                    >
-                      Remove
-                    </button>
-                  </div>
-                )}
-
-                {/* Matching Spatial Ring Items */}
-                <div className="m2-sk-picker-list">
-                  {matchingItems.length === 0 ? (
-                    <div style={{ fontSize: 10.5, color: 'var(--text-muted)', padding: '6px 2px', lineHeight: 1.35 }}>
-                      No matching {slotLabel(selectedSlot).toLowerCase()} in Spatial Ring.
-                      {soulSlots[selectedSlot]
-                        ? ' Craft Soul Gear in Artifact Forging.'
-                        : selectedSlot === 'consumable'
-                          ? ' Brew Focusing Spirit Incense or Oils in Alchemy!'
-                          : ' Craft Skill Attire in Artifact Forging or claim drops from Combat & Skills.'}
-                    </div>
-                  ) : (
-                    matchingItems.map(({ item, qty }) => {
-                      const rar = RARITY_META[item.rarity];
-                      const isEquippedHere = loadout[selectedSlot] === item.id;
-                      const soulGear = SOUL_GEAR_BY_ID[item.id];
-                      const requirement = soulGear && !isWorldRealmUnlocked(state.worldRealm, item.worldRealm)
-                        ? WORLD_REALMS[item.worldRealm].name
-                        : soulGear && getSkillLevel(state, 'soulCultivation') < soulGear.level
-                          ? `Lv ${soulGear.level}` : null;
-                      return (
-                        <div
-                          key={item.id}
-                          className="m2-sk-picker-row"
-                          style={{ borderColor: rar.border }}
-                        >
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-                            <ItemGlyph icon={item.icon} size={14} color={rar.color} />
-                            <div style={{ minWidth: 0 }}>
-                              <div
-                                style={{
-                                  fontSize: 11,
-                                  fontWeight: 600,
-                                  color: rar.color,
-                                  overflow: 'hidden',
-                                  textOverflow: 'ellipsis',
-                                  whiteSpace: 'nowrap',
-                                }}
-                              >
-                                {item.name} ×{formatNumber(qty)}
-                              </div>
-                              <div style={{ fontSize: 9.5, color: 'var(--text-muted)' }}>
-                                {soulGear && item.description}
-                                {item.stats?.skillSpeedBonus ? `-${item.stats.skillSpeedBonus}% Time ` : ''}
-                                {item.stats?.doubleYieldBonus ? `+${item.stats.doubleYieldBonus}% Dbl ` : ''}
-                                {item.stats?.preservationBonus ? `+${item.stats.preservationBonus}% Pres ` : ''}
-                                {item.stats?.xpBonusPct ? `+${item.stats.xpBonusPct}% XP ` : ''}
-                                {item.stats?.meditationQiBonus ? `+${item.stats.meditationQiBonus}% Ess ` : ''}
-                              </div>
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            className={`btn btn-xs ${isEquippedHere ? '' : 'btn-jade'}`}
-                            style={{ padding: '2px 7px', fontSize: 10 }}
-                            disabled={isEquippedHere || !!requirement}
-                            onClick={() => onEquipSkillItem(skill, item.id, selectedSlot)}
-                          >
-                            {isEquippedHere ? 'On' : requirement ?? 'Equip'}
-                          </button>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-            )}
+            <SkillGearBonuses stats={summary} />
           </div>
         </div>
+      )}
+
+      {open && selectedSlot && (
+        <EquipmentSlotPickerModal
+          key={`${skill}:${selectedSlot}`}
+          skill={skill}
+          slot={selectedSlot}
+          title={soulSlots[selectedSlot] ?? `${skillMeta.name} ${selectedSlot === 'tool' ? 'Tool' : slotLabel(selectedSlot)}`}
+          top={popupTopPx}
+          onClose={() => setSelectedSlot(null)}
+        />
       )}
 
       {/* Slim Right-Edge Toggle Dock Rail (Original Minimal Look - Click & Drag anywhere to move vertically!) */}
@@ -504,7 +371,8 @@ export const SkillEquipmentPopup: React.FC<SkillEquipmentPopupProps> = ({ skill 
           className={`m2-sk-dock-btn ${open ? 'active' : ''}`}
           onClick={() => {
             if (suppressClickRef.current) return;
-            setOpen((v) => !v);
+            if (open) closeLoadout();
+            else setOpen(true);
           }}
           data-tooltip={open ? `Hide ${skillMeta.name} Equipment` : `${skillMeta.name} Equipment`}
           data-tooltip-sub={`${equippedCount}/${totalUnlockedSlots} slots equipped • Drag rail to move`}
@@ -526,7 +394,7 @@ export const SkillEquipmentPopup: React.FC<SkillEquipmentPopupProps> = ({ skill 
           <Sparkles size={13} color={skillMeta.accentColor} />
         </div>
       </div>
-      {hoveredEquip && <ItemHoverTooltip hovered={hoveredEquip} state={state} />}
+      {open && hoveredEquip && <ItemHoverTooltip hovered={hoveredEquip} state={state} />}
     </>
   );
 };

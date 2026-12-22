@@ -73,12 +73,13 @@ export function getSoulStats(state: GameState) {
 export type SoulStats = ReturnType<typeof getSoulStats>;
 
 export function missionRequirement(state: GameState, mission: ProjectionRealm) {
-  if (!isWorldRealmUnlocked(state.worldRealm, mission.realm)) return WORLD_REALMS[mission.realm].name;
-  if (getTotalSoulForgingLevel(state) < mission.level) return `Lv ${mission.level}`;
-  if (mission.key && !state.stats.itemsObtained[mission.key] && !state.inventory[mission.key]) {
-    return `${ITEMS[mission.key].name} • L${(SOUL_KEYS.indexOf(mission.key) + 1) * 11}`;
-  }
-  return '';
+  const realm = isWorldRealmUnlocked(state.worldRealm, mission.realm) ? '' : WORLD_REALMS[mission.realm].name;
+  const level = getTotalSoulForgingLevel(state) < mission.level ? `Lv ${mission.level}` : '';
+  if (!mission.key) return realm || level;
+
+  const key = state.stats.itemsObtained[mission.key] || state.inventory[mission.key]
+    ? '' : `${ITEMS[mission.key].name} (Abyss L${(SOUL_KEYS.indexOf(mission.key) + 1) * 11} boss)`;
+  return [realm, level && `Soul ${level}`, key].filter(Boolean).join(' • ');
 }
 
 export function missionPreview(state: GameState, mission: ProjectionRealm, stats = getSoulStats(state), dispatchClone?: number) {
@@ -222,7 +223,6 @@ function clearLayer(state: GameState, stats: SoulStats, events: GameEvent[], rng
 
 function finishCast(a: InnerAbyssState) {
   a.castMs = a.attacks = a.attackMs = 0;
-  a.castIndex++;
 }
 
 export function deflectDamage(stats: SoulStats, attack: MentalAttack) {
@@ -398,11 +398,10 @@ function checkDamage(state: GameState, stats: SoulStats, tier: number, events: G
   if (injury) notify(events, resume ? 'Soul Injury • Automatic recovery started.' : SOUL_INJURY_MESSAGE, 'warning');
 }
 
-function enemyHit(state: GameState, stats: SoulStats, rng: () => number) {
+function enemyHit(state: GameState, stats: SoulStats, charged: boolean, rng: () => number) {
   const sf = state.soulForging;
   const a = sf.innerAbyss;
   const { enemy, skill } = abyssEncounter(a);
-  const charged = a.attacks === 3;
   const raw = charged ? skill.damage : randomInt(enemy.min, enemy.max, rng);
   const dr = stats.flatDR * (charged && skill.effect === 'pierce' ? .5 : 1);
   const damage = Math.max(1, Math.round((raw - dr) * (1 - stats.allDR / 100)));
@@ -413,12 +412,19 @@ function enemyHit(state: GameState, stats: SoulStats, rng: () => number) {
   if (charged) {
     if (skill.effect === 'siphon') a.hp = Math.min(abyssEncounter(a).maxHp, a.hp + 250);
     if (skill.effect === 'lockout' || skill.effect === 'slow' || skill.effect === 'accuracy') {
-      if (rng() * 100 >= stats.evade) a.debuffMs = 5000;
-      else a.lastHit += ' • debuff evaded';
+      if (rng() * 100 >= stats.evade) {
+        a.debuffSkillIndex = a.castIndex;
+        a.debuffMs = 5000;
+      } else a.lastHit += ' • debuff evaded';
     }
     finishCast(a);
-  } else if (++a.attacks === 3) {
-    a.castMs = Math.round(skill.ms * (1 + stats.window / 100));
+  } else {
+    a.attacks++;
+    // Equal odds for hits 2, 3 and 4: roll one third, then half of the remaining cases.
+    if (a.attacks === 1 || (a.attacks === 2 && rng() >= 1 / 3) || (a.attacks === 3 && rng() >= .5)) return;
+    a.attacks = 0;
+    a.castIndex = enemy.skills.length > 1 ? randomInt(0, enemy.skills.length - 1, rng) : 0;
+    a.castMs = Math.round(enemy.skills[a.castIndex].ms * (1 + stats.window / 100));
   }
 }
 
@@ -464,7 +470,7 @@ function fight(state: GameState, stats: SoulStats, events: GameEvent[], rng: () 
   const { enemy, tier } = abyssEncounter(a);
   const stunned = a.stunMs > 0;
   const casting = a.castMs > 0;
-  const debuff = a.debuffMs > 0 ? enemy.skills[(a.castIndex + enemy.skills.length - 1) % enemy.skills.length].effect : null;
+  const debuff = a.debuffMs > 0 ? enemy.skills[a.debuffSkillIndex % enemy.skills.length].effect : null;
   const rate = debuff === 'slow' ? .5 : debuff === 'lockout' ? 0 : 1;
   const time = Math.min(remaining, a.debuffMs || Infinity, rate ? Math.max(0, stats.lashMs - a.lashMs) / rate : Infinity,
     stunned ? a.stunMs : casting ? a.castMs : Math.max(0, enemy.interval - a.attackMs));
@@ -483,7 +489,7 @@ function fight(state: GameState, stats: SoulStats, events: GameEvent[], rng: () 
       return time;
     }
   }
-  if (!stunned && (casting ? a.castMs <= 0 : a.attackMs >= enemy.interval)) enemyHit(state, stats, rng);
+  if (!stunned && (casting ? a.castMs <= 0 : a.attackMs >= enemy.interval)) enemyHit(state, stats, casting, rng);
   checkDamage(state, stats, tier, events);
   return time;
 }

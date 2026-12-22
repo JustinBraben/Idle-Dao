@@ -39,7 +39,8 @@
 }
 
 .sf-page .panel { min-width: 0; }
-.sf-arena h3 { margin: 0; color: #dab5ff; font-size: 21px; }
+.sf-summary .progress-track.lg { height: 16px; }
+.sf-arena h3 { margin: 0; color: var(--gate-accent, #dab5ff); font-size: 21px; }
 .sf-page strong { color: var(--text-primary); }
 .sf-page small { font-size: 11.5px; font-weight: 400; color: var(--text-secondary); }
 .sf-page .sf-warn { color: #fda4af; }
@@ -59,7 +60,7 @@
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  padding: 9px 6px;
+  padding: 7px 6px;
   border-radius: inherit;
   background: linear-gradient(105deg, #fb718512, transparent 48%, #c084fc1a);
 }
@@ -180,7 +181,50 @@
   gap: 7px;
   border-radius: var(--radius-md);
   border: 1px solid #c084fc42;
-  background: radial-gradient(ellipse at 50% 36%, #50235088, transparent 62%), #090e19;
+  background: radial-gradient(ellipse at 50% 36%, var(--gate-glow, #50235088), transparent 62%), #090e19;
+}
+.sf-arena[data-gate] {
+  --gate-glow: #53101f99;
+  --gate-accent: #ec9a93;
+  border-color: #9e39485c;
+  background-color: #08060d;
+}
+.sf-arena[data-gate="immortal"] {
+  --gate-glow: #5a0f35a6;
+  --gate-accent: #f58ba3;
+  border-color: #b0375d80;
+}
+.sf-arena[data-gate="divine"] {
+  --gate-glow: #8e120db3;
+  --gate-accent: #ffa26e;
+  border-color: #d4442788;
+}
+.sf-arena[data-boss] {
+  --gate-glow: #8b152c99;
+  --gate-accent: #ffda83;
+  border-color: #b84253;
+  background-color: #130911;
+}
+.sf-arena-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  justify-items: center;
+  gap: 6px;
+}
+.sf-arena-header > :first-child { justify-self: start; }
+.sf-arena-header > :last-child { grid-column: 3; justify-self: end; }
+@container (max-width: 310px) {
+  .sf-arena-header > .badge:not(:first-child) { grid-column: 1 / -1; grid-row: 2; }
+}
+.sf-arena .sf-boss-badge {
+  background: linear-gradient(#ffe39a, #edac42);
+  border-color: #ffde83;
+  color: #45101c;
+  font-weight: 800;
+  letter-spacing: .09em;
+  text-transform: uppercase;
+  padding-inline: 12px;
 }
 .sf-encounter {
   display: flex;
@@ -195,15 +239,145 @@
 .sf-encounter > small { min-height: 2lh; }
 .sf-target { position: relative; display: grid; justify-items: center; }
 .sf-target > svg { width: min(85%, 256px); max-width: 100%; }
+.sf-maw-souls { display: none; }
 @media (prefers-reduced-motion: no-preference) {
-  .sf-gate-vortex { animation: m2-qi-spin 14s linear infinite; }
+  .sf-maw-souls { display: inline; }
+  .sf-maw-soul { animation: sf-maw-pull 6.3s linear infinite; }
+  .sf-maw-center { animation-name: sf-maw-ascent; animation-delay: -4.2s; }
+  .sf-soul-trail { animation: sf-soul-stream .73s ease-in-out infinite alternate; }
+  .sf-gate-vortex { animation: m2-qi-spin-rev 9s linear infinite; }
+  [data-gate="divine"] .sf-gate-vortex { animation-duration: 5s; }
+  .sf-gate-door {
+    transform-box: fill-box;
+    transform-origin: right center;
+    animation: sf-gate-creak 6.8s ease-in-out infinite;
+  }
   .sf-gate-lantern {
     transform-box: fill-box;
     transform-origin: center top;
     animation: sf-gate-sway 2.6s ease-in-out infinite alternate;
   }
   .sf-gate-light { animation: sf-gate-glow 1.4s ease-in-out infinite alternate; }
-  .sf-gate-mist { animation: sf-gate-glow 3.5s ease-in-out infinite alternate; }
+  .sf-gate-mist { animation: sf-gate-glow 2.7s ease-in-out infinite alternate; }
+  .sf-gate-orbit { animation: m2-qi-spin-rev 36s linear infinite; }
+  .sf-gate-smoke { animation: sf-gate-drift 4s ease-in-out infinite alternate; }
+  .sf-mirrored .sf-gate-fire { --fire-delay: -.48s; }
+  .sf-gate-fire.foreground { --fire-offset: -.52s; }
+  .sf-gate-fire > * {
+    animation: sf-flame-curl 1.43s linear infinite;
+    animation-delay: calc(var(--fire-delay, 0s) + var(--fire-offset, 0s));
+  }
+  .sf-gate-fire .sf-fire-spark {
+    animation-name: sf-fire-spark;
+    animation-duration: 1.67s;
+    animation-timing-function: ease-out;
+  }
+  .sf-gate-glare { animation: sf-gate-glow .8s ease-in-out infinite alternate; }
+  .sf-gate-breath { animation: sf-gate-breath 3.5s ease-in-out infinite; }
+  .sf-gate-ember { animation: sf-gate-rise 2.8s ease-out infinite; }
+  .sf-gate-stare, .sf-demon-blink {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: sf-demon-blink 5.3s ease-in-out infinite;
+  }
+  .sf-gate-stare { animation-duration: 7.2s; }
+  .sf-demon-seal { animation: m2-qi-spin 22s linear infinite; }
+  .sf-demon-body { animation: sf-demon-hover 2.1s ease-in-out infinite alternate; }
+  .sf-demon-ear { transform-origin: 25px -23px; animation: sf-demon-twitch 4.2s ease-in-out infinite; }
+  .sf-demon-coin { animation: sf-demon-flip 3.6s ease-in-out infinite; }
+  .sf-demon-drift { animation: sf-demon-billow 1.8s ease-in-out infinite alternate; }
+  .sf-demon-tear { animation: sf-demon-fall 2.4s ease-in infinite; }
+  .sf-demon-shards { animation: sf-demon-split 2.8s ease-in-out infinite alternate; }
+  .sf-demon-wings { animation: sf-demon-fold 1.6s ease-in-out infinite alternate; }
+  .sf-demon-gaze { animation: sf-demon-watch 5.8s ease-in-out infinite; }
+}
+@keyframes sf-soul-stream {
+  from { transform: skewX(-9deg) scaleY(.8); }
+  to { transform: skewX(8deg); }
+}
+@keyframes sf-maw-pull {
+  0% { transform: translate(93px, 52px) rotate(-68deg) scale(.5); opacity: 0; }
+  15% { transform: translate(75px, 60px) rotate(-102deg) scale(.88); opacity: .68; }
+  29% { transform: translate(54px, 67px) rotate(-88deg); opacity: .92; }
+  41% { transform: translate(29px, 61px) rotate(-58deg) scale(.87, 1.1); }
+  52% { transform: translate(10px, 44px) rotate(-26deg) scale(.65, .96); opacity: .9; }
+  62%, 100% { transform: translate(0, 21px) rotate(18deg) scale(.02); opacity: 0; }
+}
+@keyframes sf-maw-ascent {
+  0%, 15% { transform: translate(-11px, 79px) rotate(17deg) scale(.45, .22); opacity: 0; }
+  31% { transform: translate(-6px, 65px) rotate(6deg) scale(.83, .57); opacity: .8; }
+  47% { transform: translate(4px, 47px) rotate(18deg) scale(.67, .97); opacity: .92; }
+  62%, 100% { transform: translate(0, 21px) rotate(-24deg) scale(.02); opacity: 0; }
+}
+@keyframes sf-gate-creak {
+  0%, 100% { transform: scaleX(1.34); }
+  46%, 63% { transform: scaleX(.74); }
+  70% { transform: scaleX(.83); }
+}
+@keyframes sf-gate-drift {
+  from { transform: translate(-6px, 4px); opacity: .15; }
+  to { transform: translate(6px, -3px); opacity: .57; }
+}
+/* Keep the base anchored while each curl travels from the fuel to the tip. */
+@keyframes sf-flame-curl {
+  17% { d: path("M-10 0 C-16 -10 -12 -14 -6 -24 C1 -34 -8 -37 -2 -48 C-1 -38 12 -32 8 -21 C5 -11 17 -10 10 0Z"); }
+  32% { d: path("M-10 0 C-18 -12 -5 -17 -9 -25 C-11 -30 -2 -34 -7 -40 C5 -37 3 -26 9 -19 C16 -10 11 -7 10 0Z"); }
+  50% { d: path("M-10 0 C-14 -12 -1 -15 -5 -24 C-8 -31 -8 -36 -4 -46 C-6 -35 9 -29 6 -21 C4 -15 16 -13 10 0Z"); }
+  68% { d: path("M-10 0 C-19 -14 -5 -15 -4 -21 C-2 -29 6 -30 3 -39 C16 -32 4 -26 9 -18 C15 -10 14 -5 10 0Z"); }
+  83% { d: path("M-10 0 C-15 -10 -11 -21 -7 -25 C1 -33 0 -34 9 -46 C4 -34 12 -31 7 -23 C2 -15 17 -10 10 0Z"); }
+}
+@keyframes sf-fire-spark {
+  0% { opacity: 0; transform: translate(0, 6px); }
+  25% { opacity: 1; transform: translate(-3px, -4px); }
+  65%, 100% { opacity: 0; transform: translate(4px, -29px) scale(.62); }
+}
+@keyframes sf-gate-breath {
+  0%, 100% { transform: translateY(-11px) scale(.5); opacity: 0; }
+  52% { transform: translateY(2px) scale(1.15); opacity: 1; }
+  80% { transform: translateY(15px) scale(1.4, 1); opacity: 0; }
+}
+@keyframes sf-demon-hover {
+  from { transform: translateY(3px) scale(.97); }
+  to { transform: translateY(-3px); }
+}
+@keyframes sf-demon-blink {
+  0%, 71%, 76%, 100% { transform: scaleY(1); }
+  73% { transform: scaleY(.07); }
+}
+@keyframes sf-demon-twitch {
+  0%, 54%, 64%, 100% { transform: rotate(0); }
+  58% { transform: rotate(14deg); }
+  61% { transform: rotate(-4deg); }
+}
+@keyframes sf-demon-flip {
+  0%, 60%, 100% { transform: scaleX(1); }
+  80% { transform: translateY(-6px) scaleX(.12); }
+}
+@keyframes sf-demon-billow {
+  from { transform: skewY(-4deg); }
+  to { transform: skewY(4deg) scaleX(.95); }
+}
+@keyframes sf-demon-fall {
+  0% { opacity: 0; }
+  38% { transform: translateY(2px); opacity: 1; }
+  100% { transform: translateY(41px); opacity: 0; }
+}
+@keyframes sf-demon-split {
+  to { transform: translate(7px, -3px) rotate(3deg); }
+}
+@keyframes sf-demon-fold {
+  from { transform: scaleX(.78) rotate(3deg); }
+  to { transform: scaleX(1) rotate(-2deg); }
+}
+@keyframes sf-demon-watch {
+  0%, 18%, 79%, 100% { transform: translateX(0); }
+  24%, 40% { transform: translateX(-8px); }
+  54%, 71% { transform: translateX(8px); }
+}
+@keyframes sf-gate-rise {
+  0% { transform: translateY(9px); opacity: 0; }
+  35% { opacity: 1; }
+  100% { transform: translateY(-58px); opacity: 0; }
 }
 @keyframes sf-gate-sway {
   from { transform: rotate(-6deg); }
@@ -288,6 +462,21 @@
   overflow: hidden;
 }
 .sf-mission.active { border-color: #2dd4bf88; }
+.sf-secret-locked {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 8px;
+  border: 1px dashed #f5c85c55;
+  background: linear-gradient(110deg, #f5c85c0d, transparent), #0c1420;
+  color: var(--gold);
+}
+.sf-secret-locked > div { min-width: 0; }
+.sf-secret-locked small {
+  display: block;
+  margin-top: 2px;
+  text-wrap: balance;
+}
 .sf-mission > header, .sf-rewards header {
   display: flex;
   align-items: center;

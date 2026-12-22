@@ -9,18 +9,41 @@ import {
   X,
 } from 'lucide-react';
 import { ITEMS, RARITY_META } from '../data/items';
-import { isWorldRealmUnlocked } from '../data/realms';
+import { isWorldRealmUnlocked, WORLD_REALMS } from '../data/realms';
+import { getSkillLoadout, getSlotMeta } from '../data/skillGear';
+import { SOUL_GEAR_BY_ID } from '../data/soulGear';
 import { SKILLS } from '../data/skills';
 import { getActiveLoadout, getAllItemRequirements, getSkillLevel } from '../engine/modifiers';
 import { formatNumber } from '../engine/xp';
 import { useGame } from '../state/GameContext';
-import { EquipmentSlot, ItemDef, ItemEquipSlot } from '../types/game';
+import { EquipableSkillId, EquipmentSlot, ItemDef, ItemEquipSlot, ItemStats, SkillLoadoutSlot } from '../types/game';
 import { ItemGlyph } from './Icons';
 import { HoveredDropState, ItemHoverTooltip } from './ItemHoverTooltip';
 
-interface EquipmentSlotPickerModalProps {
-  slot: EquipmentSlot;
-  onClose: () => void;
+type EquipmentSlotPickerModalProps = { onClose: () => void } & (
+  | { skill?: never; slot: EquipmentSlot }
+  | { skill: EquipableSkillId; slot: SkillLoadoutSlot; title: string; top: number | null }
+);
+
+export function SkillGearBonuses({ stats }: { stats: ItemStats }) {
+  const bonuses = [
+    { value: stats.skillSpeedBonus, label: 'Time', color: '#38bdf8', sign: '-' },
+    { value: stats.doubleYieldBonus, label: 'Double', color: '#34d399' },
+    { value: stats.preservationBonus, label: 'Preserve', color: '#f5c85c' },
+    { value: stats.xpBonusPct, label: 'XP', color: '#c084fc' },
+    { value: stats.meditationQiBonus, label: 'Essence', color: '#2dd4bf' },
+    { value: stats.breakthroughBonusPct, label: 'Breakthrough', color: '#f59e0b' },
+  ].filter(b => b.value);
+  if (!bonuses.length) return null;
+  return (
+    <div className="m2-sk-bonus-strip">
+      {bonuses.map(({ value, label, color, sign }) => (
+        <span key={label} className="m2-sk-bonus-chip mono" style={{ color, borderColor: `${color}44` }}>
+          {sign ?? '+'}{value}% {label}
+        </span>
+      ))}
+    </div>
+  );
 }
 
 const SLOT_FULL_TITLE: Record<EquipmentSlot, string> = {
@@ -44,11 +67,9 @@ function getItemSlotType(slot: EquipmentSlot): ItemEquipSlot {
   return slot;
 }
 
-export const EquipmentSlotPickerModal: React.FC<EquipmentSlotPickerModalProps> = ({
-  slot,
-  onClose,
-}) => {
-  const { state, onEquipItem, onUnequipSlot } = useGame();
+export const EquipmentSlotPickerModal: React.FC<EquipmentSlotPickerModalProps> = (props) => {
+  const { skill, slot, onClose } = props;
+  const { state, onEquipItem, onUnequipSlot, onEquipSkillItem, onUnequipSkillGear } = useGame();
 
   const [query, setQuery] = useState('');
   const [sortMode, setSortMode] = useState<'bank' | 'az'>('bank');
@@ -59,16 +80,26 @@ export const EquipmentSlotPickerModal: React.FC<EquipmentSlotPickerModalProps> =
   const [hiddenIds, setHiddenIds] = useState<Record<string, boolean>>({});
   const [hoveredItem, setHoveredItem] = useState<HoveredDropState | null>(null);
 
-  const activeLoadout = getActiveLoadout(state);
-  const currentlyEquippedId = activeLoadout.equipped[slot];
-  const itemSlotType = getItemSlotType(slot);
+  const title = skill ? props.title : SLOT_FULL_TITLE[slot];
+  const currentlyEquippedId = skill
+    ? getSkillLoadout(state, skill)[slot]
+    : getActiveLoadout(state).equipped[slot];
+  const allSlotItems = useMemo(() => {
+    if (skill) {
+      const { itemSlotType } = getSlotMeta(slot);
+      return Object.values(ITEMS).filter(item =>
+        item.category === 'skill_gear' && item.skillGearSlot === itemSlotType &&
+        (item.skillGearSkill === skill || item.skillGearSkill === 'all')
+      );
+    }
+    const itemSlotType = getItemSlotType(slot);
+    return Object.values(ITEMS).filter(item => item.slot === itemSlotType);
+  }, [skill, slot]);
 
   const { visibleItems, hiddenCount } = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const allSlotItems = Object.values(ITEMS).filter((it) => it.slot === itemSlotType);
-
     let hidden = 0;
-    const list: { item: ItemDef; ownedQty: number; locked: boolean; isEquipped: boolean }[] = [];
+    const list: { item: ItemDef; ownedQty: number; lockReason: string; isEquipped: boolean }[] = [];
 
     for (const item of allSlotItems) {
       const ownedQty = state.inventory[item.id] ?? 0;
@@ -82,7 +113,13 @@ export const EquipmentSlotPickerModal: React.FC<EquipmentSlotPickerModalProps> =
         continue;
       }
       const allReqs = getAllItemRequirements(item);
-      const locked = allReqs.some((r) => getSkillLevel(state, r.skill) < r.level);
+      const requirements = allReqs.some(r => getSkillLevel(state, r.skill) < r.level)
+        ? allReqs.map(r => `${SKILLS[r.skill].name} Lv ${r.level}`)
+        : [];
+      if (SOUL_GEAR_BY_ID[item.id] && !isWorldRealmUnlocked(state.worldRealm, item.worldRealm)) {
+        requirements.unshift(WORLD_REALMS[item.worldRealm].name);
+      }
+      const lockReason = requirements.join(' • ');
       const isManuallyHidden = Boolean(hiddenIds[item.id]);
 
       if (q && !item.name.toLowerCase().includes(q)) {
@@ -97,12 +134,12 @@ export const EquipmentSlotPickerModal: React.FC<EquipmentSlotPickerModalProps> =
         hidden++;
         continue;
       }
-      if (hideLocked && locked) {
+      if (hideLocked && lockReason) {
         hidden++;
         continue;
       }
 
-      list.push({ item, ownedQty, locked, isEquipped });
+      list.push({ item, ownedQty, lockReason, isEquipped });
     }
 
     list.sort((a, b) => {
@@ -120,7 +157,7 @@ export const EquipmentSlotPickerModal: React.FC<EquipmentSlotPickerModalProps> =
 
     return { visibleItems: list, hiddenCount: hidden };
   }, [
-    itemSlotType,
+    allSlotItems,
     query,
     state,
     currentlyEquippedId,
@@ -134,24 +171,23 @@ export const EquipmentSlotPickerModal: React.FC<EquipmentSlotPickerModalProps> =
 
   const handleEquip = (itemId: string) => {
     setHoveredItem(null);
-    onEquipItem(
-      itemId,
-      slot === 'utility1' || slot === 'utility2' || slot === 'utility3' ? slot : undefined
-    );
+    if (skill) onEquipSkillItem(skill, itemId, slot);
+    else onEquipItem(itemId, getItemSlotType(slot) === 'utility' ? slot : undefined);
     onClose();
   };
 
   return (
-    <div className="modal-backdrop m2-picker-backdrop" onClick={onClose}>
+    <div className={`modal-backdrop m2-picker-backdrop${skill ? ' m2-sk-picker' : ''}`} onClick={onClose}>
       <div
         className="m2-equip-picker"
+        style={skill ? { top: props.top ?? undefined } : undefined}
         role="dialog"
-        aria-label={`${SLOT_FULL_TITLE[slot]} Equipment Selector`}
+        aria-label={`${title} Equipment Selector`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Centered Title Header */}
         <div className="m2-equip-picker-header">
-          <h3>{SLOT_FULL_TITLE[slot]}</h3>
+          <h3>{title}</h3>
           <button
             type="button"
             className="m2-equip-picker-close"
@@ -168,6 +204,7 @@ export const EquipmentSlotPickerModal: React.FC<EquipmentSlotPickerModalProps> =
             <input
               type="text"
               className="m2-equip-search"
+              aria-label="Search equipment"
               placeholder="Search..."
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -235,20 +272,27 @@ export const EquipmentSlotPickerModal: React.FC<EquipmentSlotPickerModalProps> =
           {visibleItems.length === 0 ? (
             <div className="m2-equip-empty">
               <p style={{ margin: 0, fontWeight: 600, color: 'var(--text-secondary)' }}>
-                No matching {SLOT_FULL_TITLE[slot].toLowerCase()} gear found.
+                {skill ? 'No matching items for this slot.' : `No matching ${title.toLowerCase()} gear found.`}
               </p>
               <p style={{ margin: '5px 0 0', fontSize: 11.5, color: 'var(--text-muted)' }}>
-                {slot === 'companion'
-                  ? 'Assemble Spirit Puppets in Puppetry or bond Battle Companions in Beast Taming, or uncheck "Hide Placeholders" to preview all companions.'
-                  : slot === 'consumable'
-                    ? 'Brew Combat Elixirs in Alchemy, or uncheck "Hide Placeholders" to preview available elixirs.'
-                    : 'Forge gear, inscribe talismans, defeat foes, or uncheck "Hide Placeholders" to preview all gear for this slot.'}
+                {skill
+                  ? !hiddenCount
+                    ? 'No gear is available for this slot in your current realm.'
+                    : hidePlaceholders && !query.trim() && !hideLocked && !Object.values(hiddenIds).some(Boolean)
+                      ? 'Uncheck "Hide Placeholders" to preview gear you don’t own.'
+                      : 'Try a different search or change your filters.'
+                  : slot === 'companion'
+                    ? 'Assemble Spirit Puppets in Puppetry or bond Battle Companions in Beast Taming, or uncheck "Hide Placeholders" to preview all companions.'
+                    : slot === 'consumable'
+                      ? 'Brew Combat Elixirs in Alchemy, or uncheck "Hide Placeholders" to preview available elixirs.'
+                      : 'Forge gear, inscribe talismans, defeat foes, or uncheck "Hide Placeholders" to preview all gear for this slot.'}
               </p>
             </div>
           ) : (
             <div className="m2-equip-grid">
-              {visibleItems.map(({ item, ownedQty, locked, isEquipped }) => {
+              {visibleItems.map(({ item, ownedQty, lockReason, isEquipped }) => {
                 const rar = RARITY_META[item.rarity];
+                const locked = !!lockReason;
                 const canEquip = ownedQty > 0 && !locked && !isEquipped;
                 const isFav = Boolean(favorites[item.id]);
                 const isHid = Boolean(hiddenIds[item.id]);
@@ -260,17 +304,23 @@ export const EquipmentSlotPickerModal: React.FC<EquipmentSlotPickerModalProps> =
                     style={{
                       borderColor: isEquipped ? '#34d399' : ownedQty > 0 ? rar.border : undefined,
                     }}
-                    onClick={() => {
-                      if (canEquip) handleEquip(item.id);
-                    }}
                     onMouseEnter={(e) => {
                       setHoveredItem({
                         itemId: item.id,
                         anchorRect: e.currentTarget.getBoundingClientRect(),
+                        skillTarget: skill ? { skill, slot } : undefined,
                       });
                     }}
                     onMouseLeave={() => setHoveredItem(null)}
                   >
+                    {canEquip && (
+                      <button
+                        type="button"
+                        className="m2-equip-card-action"
+                        aria-label={`Equip ${item.name}`}
+                        onClick={() => handleEquip(item.id)}
+                      />
+                    )}
                     <div className="m2-equip-card-icon-col">
                       <div
                         className="m2-equip-card-icon"
@@ -291,13 +341,13 @@ export const EquipmentSlotPickerModal: React.FC<EquipmentSlotPickerModalProps> =
                         <span className="badge jade" style={{ fontSize: 9.5, padding: '1px 5px', alignSelf: 'flex-start' }}>
                           Equipped
                         </span>
-                      ) : locked && getAllItemRequirements(item).length > 0 ? (
+                      ) : locked ? (
                         <span style={{ fontSize: 10, color: '#f87171', display: 'inline-flex', alignItems: 'center', gap: 3, flexWrap: 'wrap' }}>
                           <Lock size={10} />
-                          {getAllItemRequirements(item)
-                            .map((r) => `${SKILLS[r.skill].name} Lv ${r.level}`)
-                            .join(' • ')}
+                          {lockReason}
                         </span>
+                      ) : skill ? (
+                        item.stats ? <SkillGearBonuses stats={item.stats} /> : <div className="m2-equip-card-stats">{item.description}</div>
                       ) : (
                         <div className="m2-equip-card-stats">
                           {item.arrayToolType === 'consumable_plate' ? '1-Cast Plate • ' : ''}
@@ -320,10 +370,7 @@ export const EquipmentSlotPickerModal: React.FC<EquipmentSlotPickerModalProps> =
                       )}
                     </div>
 
-                    <div
-                      className="m2-equip-card-tools"
-                      onClick={(e) => e.stopPropagation()}
-                    >
+                    <div className="m2-equip-card-tools">
                       <button
                         type="button"
                         className={`m2-equip-mini-btn ${isFav ? 'fav' : ''}`}
@@ -340,9 +387,10 @@ export const EquipmentSlotPickerModal: React.FC<EquipmentSlotPickerModalProps> =
                         className="m2-equip-mini-btn"
                         data-tooltip={isHid ? 'Unhide Item' : 'Hide Item'}
                         aria-label={isHid ? 'Unhide Item' : 'Hide Item'}
-                        onClick={() =>
-                          setHiddenIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
-                        }
+                        onClick={() => {
+                          setHoveredItem(null);
+                          setHiddenIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }));
+                        }}
                       >
                         {isHid ? <EyeOff size={12} /> : <Eye size={12} />}
                       </button>
@@ -361,7 +409,8 @@ export const EquipmentSlotPickerModal: React.FC<EquipmentSlotPickerModalProps> =
             className="m2-equip-unequip-btn"
             disabled={!currentlyEquippedId}
             onClick={() => {
-              onUnequipSlot(slot);
+              if (skill) onUnequipSkillGear(skill, slot);
+              else onUnequipSlot(slot);
               onClose();
             }}
           >

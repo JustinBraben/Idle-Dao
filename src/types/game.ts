@@ -392,6 +392,7 @@ export interface InnerAbyssState {
   castIndex: number;
   stunMs: number;
   debuffMs: number;
+  debuffSkillIndex: number;
   pierceMs: number;
   lockMs: number;
   kills: number;

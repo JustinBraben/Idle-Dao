@@ -131,6 +131,8 @@ function restoreSoulForging(raw: unknown): GameState['soulForging'] {
     }
     a.attacks = Math.floor(clamp(abyss.attacks, 3));
     a.castIndex = Math.floor(clamp(abyss.castIndex));
+    // Older saves advanced the fixed rotation immediately after a skill landed.
+    a.debuffSkillIndex = Math.floor(clamp(abyss.debuffSkillIndex ?? a.castIndex - 1));
     a.lastHit = typeof abyss.lastHit === 'string' ? abyss.lastHit : '';
   }
   soul.clones.forEach((clone, i) => {

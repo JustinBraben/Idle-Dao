@@ -5,7 +5,7 @@ import {
 } from 'lucide-react';
 import { ITEMS, RARITY_META } from '../data/items';
 import { PROJECTION_BONUS_DROPS, type ProjectionRealm } from '../data/soulForging';
-import { cloneCount, missionPreview, missionRequirement, type SoulStats } from '../engine/soulForging';
+import { cloneCount, missionPreview, type SoulStats } from '../engine/soulForging';
 import { formatNumber } from '../engine/xp';
 import { useGame } from '../state/GameContext';
 import type { SoulClone } from '../types/game';
@@ -95,6 +95,7 @@ function ProjectionRewards({ mission, close }: { mission: ProjectionRealm; close
 
 interface ProjectionRealmCardProps {
   mission: ProjectionRealm;
+  requirement: string;
   stats: SoulStats;
   running: boolean;
 }
@@ -111,13 +112,24 @@ function cloneProgress(clone: SoulClone | undefined, running: boolean, preview: 
   };
 }
 
-export function ProjectionRealmCard({ mission, stats, running }: ProjectionRealmCardProps) {
+export function ProjectionRealmCard({ mission, requirement, stats, running }: ProjectionRealmCardProps) {
   const { state, onSoulCommand } = useGame();
-  const sf = state.soulForging;
-  const clones = sf.clones.slice(0, cloneCount(stats.level));
   const [selected, setSelected] = useState<number | null>(null);
   const [showRewards, setShowRewards] = useState(false);
-  const requirement = missionRequirement(state, mission);
+  if (mission.key && requirement) {
+    return (
+      <article className="sf-mission sf-secret-locked" aria-label="Locked secret realm">
+        <span className="sf-emblem" aria-hidden="true"><Lock size={18} /></span>
+        <div>
+          <strong>Secret Realm</strong>
+          <small>{requirement}</small>
+        </div>
+      </article>
+    );
+  }
+
+  const sf = state.soulForging;
+  const clones = sf.clones.slice(0, cloneCount(stats.level));
   const assigned = clones.flatMap((c, i) => c.mission === mission.id ? [i] : []);
   const dispatched = running ? assigned.filter(i => clones[i].dispatched) : [];
   const available = clones.findIndex(c => !running || !c.dispatched);

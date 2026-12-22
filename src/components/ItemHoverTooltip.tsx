@@ -44,6 +44,7 @@ import {
   ItemDef,
   ItemEquipSlot,
   SkillItemSlotType,
+  SkillLoadoutSlot,
 } from '../types/game';
 import { getScaledViewport, toUiRect } from '../utils/uiScale';
 import { ItemGlyph, SkillIcon } from './Icons';
@@ -53,6 +54,7 @@ export interface HoveredDropState {
   anchorRect: DOMRect;
   dropChanceLabel?: string;
   dropQtyLabel?: string;
+  skillTarget?: { skill: EquipableSkillId; slot: SkillLoadoutSlot };
 }
 
 interface ItemHoverTooltipProps {
@@ -153,7 +155,8 @@ export function resolveComparedItem(
   state: GameState,
   item: ItemDef,
   compareLoadoutIndex: number,
-  universalSkill?: EquipableSkillId
+  universalSkill?: EquipableSkillId,
+  preferredSlot?: SkillLoadoutSlot
 ) {
   if (item.slot) {
     const loadout =
@@ -174,7 +177,7 @@ export function resolveComparedItem(
   const skill = item.skillGearSkill === 'all' ? universalSkill : item.skillGearSkill;
   if (item.skillGearSlot && skill) {
     const skLoadout = getSkillLoadout(state, skill);
-    const skSlot = getSkillEquipSlot(item.skillGearSlot, skLoadout, state.unlockedSkillUtilitySlots);
+    const skSlot = getSkillEquipSlot(item.skillGearSlot, skLoadout, state.unlockedSkillUtilitySlots, preferredSlot);
     const equippedId = skLoadout[skSlot];
     return {
       slot: skSlot,
@@ -740,7 +743,9 @@ export const ItemHoverTooltip: React.FC<ItemHoverTooltipProps> = ({ hovered, sta
       </div>
 
       {showDetailedCompare && (
-        <EquipmentComparison item={item} target={resolveComparedItem(state, item, compareLoadoutIndex)} />
+        <EquipmentComparison item={item} target={resolveComparedItem(
+          state, item, compareLoadoutIndex, hovered.skillTarget?.skill, hovered.skillTarget?.slot
+        )} />
       )}
     </div>
   );

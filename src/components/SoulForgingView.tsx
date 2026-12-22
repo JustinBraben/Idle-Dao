@@ -154,6 +154,7 @@ function Abyss({ stats, running }: PanelProps) {
   const a = sf.innerAbyss;
   const farm = a.mode === 'farm';
   const layer = running ? a.currentLayer : farm ? a.farmLayer : a.startingCheckpoint;
+  const realm = SOUL_REALMS[abyssTier(layer)];
   const { enemy, skill, boss, maxHp } = abyssEncounter(a);
   const casting = running && a.castMs > 0;
   const routeLocked = running || (state.activeAction.type === 'soulCultivation' && state.activeAction.resume === 'innerAbyss');
@@ -183,9 +184,13 @@ function Abyss({ stats, running }: PanelProps) {
           </select>
         )}
       </div>
-      <div className={`sf-arena${casting ? ' casting' : ''}`}>
-        <div className="sf-row">
+      <div className={`sf-arena${casting ? ' casting' : ''}`} data-gate={running ? undefined : realm}
+        data-boss={running && boss ? true : undefined}>
+        <div className="sf-arena-header">
           <span className="badge">Layer {layer} / 33</span>
+          {running && (boss
+            ? <span className="badge sf-boss-badge">Boss</span>
+            : <span className="badge"><Swords size={13} aria-hidden="true" />Regular</span>)}
           <span>{a.highestLayerCleared} cleared</span>
         </div>
         <div className="sf-target">
@@ -193,19 +198,19 @@ function Abyss({ stats, running }: PanelProps) {
             <HeartDemonPortrait portrait={enemy.portrait} boss={boss} />
             <DamageNumbers strike={a.lastStrike} />
             <DamageNumbers strike={a.lastSoulHit} />
-          </> : <AbyssGate />}
+          </> : <AbyssGate realm={realm} />}
         </div>
         <h3 className="serif">{running ? enemy.name : `${farm ? 'Farm' : 'Push from'} Layer ${layer}`}</h3>
         <div className="sf-encounter">
           {running ? <>
             <div className="sf-row">
-              <span>{boss ? 'Boss' : 'Heart Demon'} • {enemy.min}–{enemy.max} damage</span>
+              <span>{enemy.min}–{enemy.max} damage per hit</span>
               <strong>{a.hp} / {maxHp} HP</strong>
             </div>
-            <SoulMeter key={a.kills} label="Heart Demon health" value={a.hp} max={maxHp} color="#ef718e" />
+            <SoulMeter key={a.kills} label={boss ? 'Boss health' : 'Heart Demon health'} value={a.hp} max={maxHp} color="#ef718e" />
             <div className="sf-row sf-cast" role="status">
               {casting ? <><strong>{skill.name} • {skill.damage} damage</strong><strong>Deflect! {seconds(a.castMs)}</strong></>
-                : a.stunMs ? `Stunned • ${seconds(a.stunMs)}` : <>Next hit • {seconds(enemy.interval - a.attackMs)} <span>{a.attacks}/3 to charge</span></>}
+                : a.stunMs ? `Stunned • ${seconds(a.stunMs)}` : <>Next hit • {seconds(enemy.interval - a.attackMs)} <span>Charges after 2–4 hits</span></>}
             </div>
             <SoulMeter loop={!casting} label={casting ? 'Deflect window' : 'Enemy attack'} color={casting ? '#fcd34d' : '#ac87ed'}
               value={casting ? a.castMs : a.attackMs} max={casting ? skill.ms * (1 + stats.window / 100) : enemy.interval} />
@@ -280,6 +285,7 @@ function Projection({ stats, running }: PanelProps) {
   const sf = state.soulForging;
   const count = cloneCount(stats.level);
   const [realm, setRealm] = useState(() => PROJECTION_REALMS.find(m => m.id === sf.clones[0].mission)?.realm ?? 'mortal');
+  const missions = PROJECTION_REALMS.map(mission => ({ mission, requirement: missionRequirement(state, mission) }));
   return (
     <>
       <div className="sf-row">
@@ -294,9 +300,14 @@ function Projection({ stats, running }: PanelProps) {
         <label key={i} className="sf-clone">Clone {i + 1}
           <select value={clone.mission ?? ''} onChange={e => onSoulCommand({ type: 'assign', clone: i, mission: e.target.value || null })}>
             <option value="">Unassigned</option>
-            {PROJECTION_REALMS.map(m => (
-              <option key={m.id} value={m.id} disabled={!!missionRequirement(state, m)}>{m.name} • Lv {m.level}</option>
-            ))}
+            {missions.map(({ mission, requirement }) => {
+              if (mission.key && requirement) {
+                return clone.mission === mission.id
+                  ? <option key={mission.id} value={mission.id} disabled>Locked Secret Realm</option>
+                  : null;
+              }
+              return <option key={mission.id} value={mission.id} disabled={!!requirement}>{mission.name} • Lv {mission.level}</option>;
+            })}
           </select>
         </label>
       ))}
@@ -317,8 +328,8 @@ function Projection({ stats, running }: PanelProps) {
         {SOUL_REALMS.map(r => <button className="btn btn-sm" key={r} aria-pressed={realm === r}
           onClick={() => setRealm(r)}>{WORLD_REALMS[r].name.split(' ')[0]}</button>)}
       </div>
-      {PROJECTION_REALMS.filter(m => m.realm === realm).map(m => (
-        <ProjectionRealmCard key={m.id} mission={m} stats={stats} running={running} />
+      {missions.filter(({ mission }) => mission.realm === realm).map(({ mission, requirement }) => (
+        <ProjectionRealmCard key={mission.id} mission={mission} requirement={requirement} stats={stats} running={running} />
       ))}
     </>
   );

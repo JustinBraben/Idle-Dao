@@ -206,25 +206,75 @@ describe('Inner Abyss', () => {
     expect(repeated.soulForging.innerAbyss.lastSoulHit?.id).not.toBe(hit.soulForging.innerAbyss.lastSoulHit?.id);
   });
 
+  it.each([[2, 0], [3, .4], [4, .99]])('charges after %i normal hits and keeps the full Deflect window across saves', (hits, roll) => {
+    const s = createInitialState();
+    s.soulForging.innerAbyss.highestLayerCleared = 11;
+    const combat = start(soulCommand(s, { type: 'farm', layer: 11 }).state, 'innerAbyss');
+    const { enemy } = abyssEncounter(combat.soulForging.innerAbyss);
+    const before = tick(combat, hits * enemy.interval - 1, roll);
+    expect(before.soulForging.innerAbyss).toMatchObject({ attacks: hits - 1, castMs: 0 });
+    const casting = tick(migrateSaveState(before)!, 1, roll);
+    const { skill } = abyssEncounter(casting.soulForging.innerAbyss);
+    expect(casting.soulForging.innerAbyss.castMs).toBe(skill.ms);
+    const lastMoment = tick(migrateSaveState(casting)!, skill.ms - 1);
+    expect(abyssEncounter(lastMoment.soulForging.innerAbyss).skill).toBe(skill);
+    expect(lastMoment.soulForging.damage).toBe(casting.soulForging.damage);
+    const hit = tick(lastMoment, 1);
+    expect(hit.soulForging.damage).toBe(casting.soulForging.damage + skill.damage);
+    expect(hit.soulForging.innerAbyss).toMatchObject({ attacks: 0, castMs: 0 });
+  });
+
+  it.each([11, 22, 33])('lets the layer %i boss open with any skill and repeat it after a Deflect', layer => {
+    const s = leveled(99);
+    s.soulForging.innerAbyss.highestLayerCleared = layer;
+    const combat = start(soulCommand(s, { type: 'farm', layer }).state, 'innerAbyss');
+    const { enemy } = abyssEncounter(combat.soulForging.innerAbyss);
+    for (const [index, skill] of enemy.skills.entries()) {
+      const roll = (index + .5) / enemy.skills.length;
+      let fight = combat;
+      for (let i = 0; i < 2; i++) {
+        const before = tick(fight, 2 * enemy.interval - 1);
+        const rolls = [0, 0, roll];
+        const casting = tickSoulForging(before, 1, [], () => rolls.shift()!);
+        expect(abyssEncounter(casting.soulForging.innerAbyss).skill).toBe(skill);
+        expect(casting.soulForging.innerAbyss.castMs).toBe(skill.ms);
+        fight = soulCommand(casting, { type: 'technique', skill: 'deflect' }).state;
+      }
+    }
+  });
+
+  it('keeps Mental Lockout active when the next random charge starts before it wears off', () => {
+    const s = leveled(99);
+    s.soulForging.innerAbyss.highestLayerCleared = 33;
+    const fight = start(soulCommand(s, { type: 'farm', layer: 33 }).state, 'innerAbyss');
+    Object.assign(fight.soulForging.innerAbyss, { castIndex: 2, castMs: 1 });
+    const locked = tick(fight, 1);
+    const charging = tick(locked, 4200, 0);
+    expect(abyssEncounter(charging.soulForging.innerAbyss).skill.name).toBe('Void-Gaze');
+    const deflected = soulCommand(charging, { type: 'technique', skill: 'deflect' }).state;
+    const expired = tick(migrateSaveState(deflected)!, 800);
+    expect(expired.soulForging.innerAbyss.lashMs).toBe(locked.soulForging.innerAbyss.lashMs);
+    expect(tick(expired, 1).soulForging.innerAbyss.lashMs).toBe(locked.soulForging.innerAbyss.lashMs + 1);
+  });
+
   it('resolves a cast, Deflect and Mind Lock differently and enforces skill cooldowns', () => {
     const s = createInitialState();
     s.soulForging.innerAbyss.highestLayerCleared = 11;
     const combat = start(soulCommand(s, { type: 'farm', layer: 11 }).state, 'innerAbyss');
-    const casting = tick(combat, 7200);
+    const casting = tick(combat, 4800);
     expect(casting.soulForging.innerAbyss.castMs).toBe(2500);
     const unblocked = tick(casting, 2500);
-    expect(unblocked.soulForging.damage).toBe(31);
+    expect(unblocked.soulForging.damage).toBe(26);
     expect(unblocked.soulForging.innerAbyss.lastSoulHit?.damage).toBe(16);
     const deflected = soulCommand(casting, { type: 'technique', skill: 'deflect' }).state;
     const reflected = Math.round(1.2 * getSoulStats(s).lash);
-    expect(deflected.soulForging.damage).toBe(15);
+    expect(deflected.soulForging.damage).toBe(10);
     expect(deflected.soulForging.innerAbyss.lastSoulHit).toBe(casting.soulForging.innerAbyss.lastSoulHit);
     expect(deflected.soulForging.innerAbyss.hp).toBe(casting.soulForging.innerAbyss.hp - reflected);
     expect(deflected.soulForging.innerAbyss.lastStrike).toMatchObject({ source: 'deflect', damage: reflected });
-    expect(abyssEncounter(deflected.soulForging.innerAbyss).skill.name).toBe('Shattered Psyche');
     expect(soulCommand(deflected, { type: 'technique', skill: 'deflect' }).error).toBeTruthy();
     const locked = soulCommand(casting, { type: 'technique', skill: 'lock' }).state;
-    expect(tick(locked, 4000).soulForging.damage).toBe(15);
+    expect(tick(locked, 4000).soulForging.damage).toBe(10);
     expect(locked.soulForging.innerAbyss).toMatchObject({ lockMs: 30000, stunMs: 4000, castMs: 0 });
     const pierced = soulCommand(locked, { type: 'technique', skill: 'pierce' }).state;
     expect(pierced.soulForging.innerAbyss.pierceMs).toBe(15000);
@@ -302,6 +352,22 @@ describe('Inner Abyss', () => {
 });
 
 describe('Soul Projection and progression', () => {
+  it('shows all remaining secret realm requirements even before ascending', () => {
+    const s = createInitialState();
+    const mission = PROJECTION_REALMS.find(m => m.key === 'astral_vault_key')!;
+    const locked = missionRequirement(s, mission);
+    expect(locked).toContain('Immortal Realm');
+    expect(locked).toContain(`Soul Lv ${mission.level}`);
+    expect(locked).toContain('Astral Vault Key');
+    expect(locked).toContain('Abyss L22');
+
+    s.worldRealm = 'immortal';
+    s.inventory.astral_vault_key = 1;
+    expect(missionRequirement(s, mission)).toBe(`Soul Lv ${mission.level}`);
+    s.skills.soulCultivation.xp = xpForLevel(mission.level);
+    expect(missionRequirement(s, mission)).toBe('');
+  });
+
   it('rolls each failed clone independently across the displayed damage range', () => {
     const s = leveled(40);
     s.soulForging.clones[0].mission = s.soulForging.clones[1].mission = 'river';

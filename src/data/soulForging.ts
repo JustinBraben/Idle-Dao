@@ -226,7 +226,7 @@ export function createInitialSoulForgingState(): SoulForgingState {
     innerAbyss: {
       mode: 'push', startingCheckpoint: 1, farmLayer: 1, highestLayerCleared: 0, currentLayer: 1,
       enemyIndex: 0, hp: 0, lashMs: 0, attackMs: 0, attacks: 0, castMs: 0, castIndex: 0,
-      stunMs: 0, debuffMs: 0, pierceMs: 0, lockMs: 0, kills: 0, lastHit: '',
+      stunMs: 0, debuffMs: 0, debuffSkillIndex: 0, pierceMs: 0, lockMs: 0, kills: 0, lastHit: '',
     },
     clones: [0, 1, 2].map((i) => ({ mission: i === 0 ? 'woods' : null, dispatched: false, elapsedMs: 0, reformMs: 0, result: '' })),
     upgradeLevel: 0, successes: 0, completedMissions: [], lastReward: '',

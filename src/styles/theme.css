@@ -1582,6 +1582,26 @@ select option:disabled { color: var(--text-secondary); }
   z-index: 2;
 }
 
+/* Match the equipment panel and keep the task card anchored as tabs and bonuses change. */
+.m2-player-panel {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 576px;
+}
+
+.m2-player-panel > :not(.m2-icon-tabs) {
+  overflow-y: auto;
+}
+
+.m2-player-panel .m2-stat-sheet {
+  justify-content: space-between;
+  gap: 0;
+}
+
+.m2-player-panel .m2-stat-line {
+  padding-block: 1px;
+}
+
 .m2-paperdoll-grid {
   display: grid;
   grid-template-columns: repeat(3, 52px);
@@ -6060,6 +6080,8 @@ select option:disabled { color: var(--text-secondary); }
 .m2-spell-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
+  flex: 1 0 auto;
+  align-content: start;
   gap: 6px;
   padding: 2px 0;
 }
@@ -6104,6 +6126,7 @@ select option:disabled { color: var(--text-secondary); }
 }
 
 .m2-spell-footer {
+  min-height: 34px;
   padding-top: 6px;
   border-top: 1px solid var(--border-subtle);
 }
@@ -6816,13 +6839,13 @@ select option:disabled { color: var(--text-secondary); }
     gap: 10px;
   }
 
-  .m2-natural-path,
+  .m2-path-progress,
   .m2-body-roadmap {
     padding: 10px 14px;
   }
 
-  .m2-natural-path,
-  .m2-natural-path .m2-path-stage {
+  .m2-path-progress,
+  .m2-path-stage {
     gap: 7px;
   }
 
@@ -7431,17 +7454,17 @@ select option:disabled { color: var(--text-secondary); }
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .m2-qi-stage.training .m2-qi-hair.left {
-    transform-origin: 241px 72px;
+  .m2-qi-stage.training .m2-qi-hair {
+    transform-origin: 237px 72px;
     animation: m2-qi-hair-sway 5.6s ease-in-out infinite;
   }
 
   .m2-qi-stage.training .m2-qi-hair.right {
-    transform-origin: 281px 72px;
-    animation: m2-qi-hair-sway-right 6.2s ease-in-out -1.4s infinite;
+    animation-duration: 6.2s;
+    animation-delay: -1.4s;
   }
 
-  .m2-qi-stage.training .m2-qi-hair path:nth-child(2) {
+  .m2-qi-stage.training .m2-qi-hair-layer {
     transform-origin: inherit;
     animation: m2-qi-hair-ripple 4.3s ease-in-out -1s infinite;
   }
@@ -8148,10 +8171,6 @@ select option:disabled { color: var(--text-secondary); }
 @keyframes m2-qi-hair-sway {
   0%, 100% { transform: rotate(-1deg); }
   50% { transform: rotate(calc(2.5deg + 4deg * var(--qi-power))) skewX(-2deg); }
-}
-@keyframes m2-qi-hair-sway-right {
-  0%, 100% { transform: rotate(1deg); }
-  50% { transform: rotate(calc(-2.5deg - 4deg * var(--qi-power))) skewX(2deg); }
 }
 @keyframes m2-qi-hair-ripple {
   0%, 100% { transform: scaleY(1.02); }

@@ -1,6 +1,6 @@
 import { levelFromXp, MAX_LEVEL, xpForLevel } from '../engine/xp';
 import type { GameState, MindScripture, SoulForgingState, WorldRealmId } from '../types/game';
-import { isWorldRealmUnlocked, WORLD_REALM_ORDER, WORLD_REALMS } from './realms';
+import { isWorldRealmUnlocked, WORLD_REALM_ORDER } from './realms';
 
 export const SOUL_REALMS = WORLD_REALM_ORDER;
 export const SOUL_THRESHOLDS = [85, 80, 75];
@@ -75,6 +75,13 @@ export const PROJECTION_REALMS: ProjectionRealm[] = [
     backlash: 6, key: SOUL_KEYS[2], drops: ['soul_blueprint_6', 'mind_origin'], xp: 18000 },
 ];
 
+const lotusPetal = { id: 'mat_soul_lotus_petal', chance: .2 };
+export const PROJECTION_BONUS_DROPS: Record<WorldRealmId, { id: string; chance: number }[]> = {
+  mortal: [lotusPetal],
+  immortal: [lotusPetal, { id: 'mind_tether', chance: .04 }],
+  divine: [lotusPetal, { id: 'mind_avatar', chance: .04 }],
+};
+
 export interface MentalAttack {
   name: string;
   ms: number;
@@ -83,6 +90,9 @@ export interface MentalAttack {
 }
 export interface HeartDemon {
   name: string;
+  portrait: 'doubt' | 'greed' | 'regret' | 'reflection'
+    | 'specter' | 'weaver' | 'asura' | 'mire'
+    | 'wraith' | 'shade' | 'nightmare' | 'sovereign';
   hp: number;
   interval: number;
   min: number;
@@ -93,33 +103,33 @@ export interface HeartDemon {
 // Three possible encounters followed by one fixed boss in each realm.
 export const HEART_DEMONS: HeartDemon[][] = [
   [
-    { name: 'Whispering Doubt', hp: 55, interval: 1800, min: 2, max: 4,
+    { name: 'Whispering Doubt', portrait: 'doubt', hp: 55, interval: 1800, min: 2, max: 4,
       skills: [{ name: 'Seed of Hesitation', ms: 2500, damage: 8, effect: 'slow' }] },
-    { name: 'Phantom of Greed', hp: 70, interval: 2400, min: 3, max: 5,
+    { name: 'Phantom of Greed', portrait: 'greed', hp: 70, interval: 2400, min: 3, max: 5,
       skills: [{ name: 'Obsession Strike', ms: 2500, damage: 11 }] },
-    { name: 'Echo of Regret', hp: 88, interval: 3200, min: 4, max: 6,
+    { name: 'Echo of Regret', portrait: 'regret', hp: 88, interval: 3200, min: 4, max: 6,
       skills: [{ name: 'Memory Crush', ms: 3000, damage: 13 }] },
-    { name: 'The Fractured Reflection', hp: 1300, interval: 2400, min: 5, max: 8,
+    { name: 'The Fractured Reflection', portrait: 'reflection', hp: 1300, interval: 2400, min: 5, max: 8,
       skills: [{ name: 'Obsession Strike', ms: 2500, damage: 16 }, { name: 'Shattered Psyche', ms: 3000, damage: 20 }] },
   ],
   [
-    { name: 'Karmic Specter', hp: 330, interval: 1700, min: 5, max: 8,
+    { name: 'Karmic Specter', portrait: 'specter', hp: 330, interval: 1700, min: 5, max: 8,
       skills: [{ name: 'Debt of Blood', ms: 2200, damage: 15 }] },
-    { name: 'Illusion Weaver', hp: 400, interval: 2200, min: 6, max: 9,
+    { name: 'Illusion Weaver', portrait: 'weaver', hp: 400, interval: 2200, min: 6, max: 9,
       skills: [{ name: 'Mirage Collapse', ms: 2500, damage: 17, effect: 'accuracy' }] },
-    { name: 'Wrathful Asura-Thought', hp: 510, interval: 2900, min: 7, max: 11,
+    { name: 'Wrathful Asura-Thought', portrait: 'asura', hp: 510, interval: 2900, min: 7, max: 11,
       skills: [{ name: 'Fury Rend', ms: 2800, damage: 21 }] },
-    { name: 'Lord of the Astral Mire', hp: 4100, interval: 2200, min: 9, max: 13,
+    { name: 'Lord of the Astral Mire', portrait: 'mire', hp: 4100, interval: 2200, min: 9, max: 13,
       skills: [{ name: 'Soul Siphon', ms: 2200, damage: 24, effect: 'siphon' }, { name: 'Astral Crush', ms: 2800, damage: 28 }] },
   ],
   [
-    { name: 'Void-Gaze Wraith', hp: 820, interval: 1650, min: 9, max: 13,
+    { name: 'Void-Gaze Wraith', portrait: 'wraith', hp: 820, interval: 1650, min: 9, max: 13,
       skills: [{ name: 'Abyssal Stare', ms: 2000, damage: 22, effect: 'accuracy' }] },
-    { name: 'Dao-Eroding Shade', hp: 1250, interval: 2400, min: 10, max: 14,
+    { name: 'Dao-Eroding Shade', portrait: 'shade', hp: 1250, interval: 2400, min: 10, max: 14,
       skills: [{ name: 'Law Unraveling', ms: 2400, damage: 26, effect: 'pierce' }] },
-    { name: 'Celestial Nightmare', hp: 1020, interval: 2600, min: 11, max: 16,
+    { name: 'Celestial Nightmare', portrait: 'nightmare', hp: 1020, interval: 2600, min: 11, max: 16,
       skills: [{ name: 'Mind Shatter', ms: 2600, damage: 30 }] },
-    { name: 'The Sovereign Heart-Demon', hp: 10800, interval: 2100, min: 13, max: 18,
+    { name: 'The Sovereign Heart-Demon', portrait: 'sovereign', hp: 10800, interval: 2100, min: 13, max: 18,
       skills: [{ name: 'Void-Gaze', ms: 2000, damage: 32 }, { name: 'Dao-Heart Collapse', ms: 2800, damage: 40, effect: 'collapse' },
         { name: 'Mental Lockout', ms: 2400, damage: 36, effect: 'lockout' }] },
   ],
@@ -150,33 +160,47 @@ export function soulLevelForStage(index: number) {
   return level;
 }
 
-const SOUL_BODY_RATIO = 1.25;
+const SOUL_BODY_RATIO = 1.12;
+const SOUL_CAP_BONUS = 10;
+
+function requiredBodyLevel(soulLevel: number) {
+  return Math.ceil((soulLevel - SOUL_CAP_BONUS) / SOUL_BODY_RATIO);
+}
+
+type SoulRequirement = (
+  | { type: 'body'; level: number }
+  | { type: 'abyss'; layer: number }
+  | { type: 'projection' | 'ascension'; realm: WorldRealmId }
+) & { met: boolean };
 
 export function getSoulCap(state: GameState) {
   const current = getTotalSoulForgingLevel(state);
   const bodyLevel = levelFromXp(state.skills.bodyCultivation.xp);
-  const bodyCap = Math.min(MAX_LEVEL, Math.floor(bodyLevel * SOUL_BODY_RATIO));
+  const bodyCap = Math.min(MAX_LEVEL, Math.floor(bodyLevel * SOUL_BODY_RATIO) + SOUL_CAP_BONUS);
   let level = bodyCap;
-  const missing: string[] = [];
+  let requirements: SoulRequirement[] = [];
   for (const [i, gate] of [50, 80].entries()) {
     if (current > gate || Math.max(current, bodyCap) < gate) continue;
     const realm = SOUL_REALMS[i];
     const boss = (i + 1) * 11;
     const next = SOUL_REALMS[i + 1];
-    if (state.soulForging.innerAbyss.highestLayerCleared < boss) missing.push(`clear Abyss L${boss}`);
-    if (!PROJECTION_REALMS.some(m => m.realm === realm && state.soulForging.completedMissions.includes(m.id))) {
-      missing.push(`complete a ${WORLD_REALMS[realm].name} projection`);
-    }
-    if (!isWorldRealmUnlocked(state.worldRealm, next)) missing.push(`ascend to ${WORLD_REALMS[next].name}`);
-    if (missing.length) {
+    const requiredBody = requiredBodyLevel(gate + 1);
+    const goals: SoulRequirement[] = [
+      { type: 'body', level: requiredBody, met: bodyLevel >= requiredBody },
+      { type: 'abyss', layer: boss, met: state.soulForging.innerAbyss.highestLayerCleared >= boss },
+      { type: 'projection', realm, met: PROJECTION_REALMS.some(m => m.realm === realm && state.soulForging.completedMissions.includes(m.id)) },
+      { type: 'ascension', realm: next, met: isWorldRealmUnlocked(state.worldRealm, next) },
+    ];
+    if (goals.some(goal => !goal.met)) {
       level = Math.min(bodyCap, gate);
+      requirements = goals;
       break;
     }
   }
-  if (level === bodyCap && Math.max(current, level) < MAX_LEVEL) {
-    missing.unshift(`reach Body Refining Lv ${Math.ceil((Math.max(current, level) + 1) / SOUL_BODY_RATIO)}`);
+  if (!requirements.length && Math.max(current, level) < MAX_LEVEL) {
+    requirements.push({ type: 'body', level: requiredBodyLevel(Math.max(current, level) + 1), met: false });
   }
-  return { level, bodyLevel, bodyCap, requirement: missing.join(' • ') };
+  return { level, bodyLevel, bodyCap, requirements };
 }
 
 export function cappedSoulXp(state: GameState, amount: number) {
@@ -204,7 +228,7 @@ export function createInitialSoulForgingState(): SoulForgingState {
       enemyIndex: 0, hp: 0, lashMs: 0, attackMs: 0, attacks: 0, castMs: 0, castIndex: 0,
       stunMs: 0, debuffMs: 0, pierceMs: 0, lockMs: 0, kills: 0, lastHit: '',
     },
-    clones: [0, 1, 2].map((i) => ({ mission: i === 0 ? 'woods' : null, elapsedMs: 0, reformMs: 0, result: '' })),
+    clones: [0, 1, 2].map((i) => ({ mission: i === 0 ? 'woods' : null, dispatched: false, elapsedMs: 0, reformMs: 0, result: '' })),
     upgradeLevel: 0, successes: 0, completedMissions: [], lastReward: '',
   };
 }

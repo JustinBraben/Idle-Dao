@@ -402,6 +402,7 @@ export interface InnerAbyssState {
 
 export interface SoulClone {
   mission: string | null;
+  dispatched: boolean;
   elapsedMs: number;
   reformMs: number;
   result: string;

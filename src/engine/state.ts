@@ -750,6 +750,13 @@ export function startCombatWithMonster(state: GameState, monsterId: string): Gam
 
 export function stopActiveAction(state: GameState): GameState {
   if (state.activeAction.type === 'idle' || state.soulForging.injured) return state;
+  if (state.activeAction.type === 'soulCultivation' && state.activeAction.subPath === 'projection') {
+    // Recall keeps assignments and any failure cooldown, but forfeits the current attempt.
+    const clones = state.soulForging.clones.map(clone => ({
+      ...clone, dispatched: false, elapsedMs: 0, result: '',
+    }));
+    return { ...state, activeAction: { type: 'idle' }, soulForging: { ...state.soulForging, clones } };
+  }
   return { ...state, activeAction: { type: 'idle' } };
 }
 

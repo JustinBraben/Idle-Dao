@@ -14,7 +14,6 @@ import {
   formatSecondsDecimal,
 } from '../engine/xp';
 import { useGame } from '../state/GameContext';
-import { SkillHeader } from './SkillHeader';
 
 export const DivinationView: React.FC = () => {
   const {
@@ -29,8 +28,6 @@ export const DivinationView: React.FC = () => {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <SkillHeader skill="divination" />
-
       {/* Starlight Motes Balance + Total Active Star Modifiers */}
       <div
         className="panel"
